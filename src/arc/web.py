@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from dataclasses import asdict, fields
@@ -169,6 +169,35 @@ class AgendamentoIn(BaseModel):
 def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | None = None) -> APIRouter:
     router = APIRouter(prefix="/api")
 
+    def service_for(request: Request) -> Service:
+        user = getattr(request.state, "usuario", None)
+        if user is None:
+            # Compatibilidade com routers de teste isolados, sem dependência de login.
+            try:
+                return get_service()
+            except TypeError:
+                raise HTTPException(401, "não autenticado") from None
+        if user.startswith("chave:"):
+            raise HTTPException(403, "Entre com uma conta do app para acessar seus aparelhos.")
+        try:
+            try:
+                return get_service(user)
+            except TypeError:
+                return get_service()
+        except ServiceError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    def store_for(request: Request) -> ScheduleStore:
+        if schedules is not None:
+            return schedules
+        user = getattr(request.state, "usuario", None)
+        if user is None or user.startswith("chave:"):
+            raise HTTPException(403, "Entre com uma conta do app para acessar seus agendamentos.")
+        import hashlib
+        import os
+        data_dir = Path(os.getenv("ARC_DATA_DIR", str(Path.home() / ".config" / "arc")))
+        return ScheduleStore(data_dir / "usuarios" / hashlib.sha256(user.encode()).hexdigest() / "agendamentos.json")
+
     def find(service: Service, device_id: str) -> AirConditioner:
         ac = service.device(device_id)
         if ac is None:
@@ -177,10 +206,10 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
             raise HTTPException(409, f"{display_name(ac, service.aliases)} está offline")
         return ac
 
-    def act(device_id: str, build, remember: dict[str, Any] | None = None) -> dict[str, Any]:
+    def act(request: Request, device_id: str, build, remember: dict[str, Any] | None = None) -> dict[str, Any]:
         remember = remember or {}
         with lock:
-            service: Service = get_service()
+            service: Service = service_for(request)
             ac = find(service, device_id)
             try:
                 payload = build(ac)
@@ -200,16 +229,16 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
         return params
 
     @router.get("/aparelhos")
-    def aparelhos() -> list[dict[str, Any]]:
+    def aparelhos(request: Request) -> list[dict[str, Any]]:
         with lock:
-            service: Service = get_service()
+            service: Service = service_for(request)
             try:
                 return [device_json(ac, service.aliases) for ac in service.devices()]
             except (HonError, ServiceError) as e:
                 raise HTTPException(502, str(e)) from None
 
     @router.post("/aparelhos/{device_id}/ligar")
-    def ligar(device_id: str, cmd: Comando) -> dict[str, Any]:
+    def ligar(request: Request, device_id: str, cmd: Comando) -> dict[str, Any]:
         params = editable(cmd.parametros)
 
         def build(ac: AirConditioner) -> dict[str, Any]:
@@ -219,10 +248,10 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
             check_allowed(ac, program, params)
             return ac.start(program, params)
 
-        return act(device_id, build, params)
+        return act(request, device_id, build, params)
 
     @router.post("/aparelhos/{device_id}/ajustar")
-    def ajustar(device_id: str, cmd: Comando) -> dict[str, Any]:
+    def ajustar(request: Request, device_id: str, cmd: Comando) -> dict[str, Any]:
         params = editable(cmd.parametros)
 
         def build(ac: AirConditioner) -> dict[str, Any]:
@@ -238,17 +267,15 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
             check_allowed(ac, current_program(ac.state) or "IOT_COOL", params)
             return ac.apply(params)
 
-        return act(device_id, build, params)
+        return act(request, device_id, build, params)
 
     @router.post("/aparelhos/{device_id}/desligar")
-    def desligar(device_id: str) -> dict[str, Any]:
-        return act(device_id, lambda ac: ac.turn_off())
+    def desligar(request: Request, device_id: str) -> dict[str, Any]:
+        return act(request, device_id, lambda ac: ac.turn_off())
 
     # --- agendamentos ---------------------------------------------------------
 
-    store = schedules or ScheduleStore()
-
-    def validate(schedule: Schedule) -> None:
+    def validate(request: Request, schedule: Schedule) -> None:
         try:
             schedule.validate()
         except ValueError as e:
@@ -259,7 +286,7 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
             raise HTTPException(400, f"Programa desconhecido: {schedule.programa}")
         editable(schedule.parametros)
         with lock:
-            devices = {d.mac: d for d in get_service().devices()}
+            devices = {d.mac: d for d in service_for(request).devices()}
         for mac in schedule.aparelhos:
             if mac not in devices:
                 raise HTTPException(400, f"Aparelho não encontrado: {mac}")
@@ -268,49 +295,51 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
             except ValueError as e:
                 raise HTTPException(400, f"{display_name(devices[mac], {})}: {e}") from None
 
-    def find_schedule(schedule_id: str) -> Schedule:
-        found = store.get(schedule_id)
+    def find_schedule(request: Request, schedule_id: str) -> Schedule:
+        found = store_for(request).get(schedule_id)
         if found is None:
             raise HTTPException(404, "Agendamento não encontrado")
         return found
 
     @router.get("/agendamentos")
-    def agendamentos() -> dict[str, Any]:
+    def agendamentos(request: Request) -> dict[str, Any]:
+        store = store_for(request)
         now = datetime.now()
         return {"agendamentos": [schedule_json(s, now) for s in store.all()], "historico": store.history()[:20]}
 
     @router.post("/agendamentos")
-    def criar_agendamento(dados: AgendamentoIn) -> dict[str, Any]:
+    def criar_agendamento(request: Request, dados: AgendamentoIn) -> dict[str, Any]:
         schedule = Schedule(**dados.model_dump())
-        validate(schedule)
-        return schedule_json(store.save(schedule), datetime.now())
+        validate(request, schedule)
+        return schedule_json(store_for(request).save(schedule), datetime.now())
 
     @router.put("/agendamentos/{schedule_id}")
-    def editar_agendamento(schedule_id: str, dados: AgendamentoIn) -> dict[str, Any]:
-        find_schedule(schedule_id)
+    def editar_agendamento(request: Request, schedule_id: str, dados: AgendamentoIn) -> dict[str, Any]:
+        store = store_for(request)
+        find_schedule(request, schedule_id)
         schedule = Schedule(**dados.model_dump(), id=schedule_id)
-        validate(schedule)
+        validate(request, schedule)
         return schedule_json(store.save(schedule), datetime.now())
 
     @router.delete("/agendamentos/historico")
-    def apagar_historico() -> dict[str, str]:
+    def apagar_historico(request: Request) -> dict[str, str]:
+        store = store_for(request)
         store.clear_history()
         return {"ok": "sim"}
 
     @router.delete("/agendamentos/{schedule_id}")
-    def apagar_agendamento(schedule_id: str) -> dict[str, str]:
+    def apagar_agendamento(request: Request, schedule_id: str) -> dict[str, str]:
+        store = store_for(request)
         if not store.delete(schedule_id):
             raise HTTPException(404, "Agendamento não encontrado")
         return {"ok": "sim"}
 
     @router.post("/agendamentos/{schedule_id}/testar")
-    def testar_agendamento(schedule_id: str, acao: str = "ligar") -> dict[str, Any]:
-        """Executa agora, para conferir sem esperar o horário."""
-        schedule = find_schedule(schedule_id)
-        if acao not in ("ligar", "desligar") or (acao == "ligar" and not schedule.programa):
+    def testar_agendamento(request: Request, schedule_id: str, acao: str = "ligar") -> dict[str, Any]:
+        """Mantido por compatibilidade, sem enviar comandos para aparelhos."""
+        find_schedule(request, schedule_id)
+        if acao not in ("ligar", "desligar"):
             raise HTTPException(400, "Ação inválida")
-        with lock:
-            results = run_schedule_event(get_service(), schedule, acao)
-        return {"resultado": results}
+        raise HTTPException(409, "Teste remoto desativado até o titular autorizar comandos agendados.")
 
     return router

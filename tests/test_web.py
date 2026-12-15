@@ -147,13 +147,12 @@ def test_agendamentos_api(tmp_path):
     assert [a["id"] for a in lista["agendamentos"]] == [created["id"]]
 
     r = c.post(f"/api/agendamentos/{created['id']}/testar?acao=ligar")
-    assert r.json()["resultado"] == {"m1": "ok"}
-    assert service.sent[-1]["programName"] == "PROGRAMS.AC.IOT_COOL"
-    assert service.sent[-1]["parameters"]["tempSel"] == "23"
+    assert r.status_code == 409
+    assert not service.sent
 
     r = c.put(f"/api/agendamentos/{created['id']}", json={**base, "ativo": False})
     assert r.json()["ativo"] is False and r.json()["proximo"] is None
-    assert c.get("/api/agendamentos").json()["historico"] == []  # "testar" não entra no histórico
+    assert c.get("/api/agendamentos").json()["historico"] == []  # teste bloqueado não entra no histórico
     store = ScheduleStore(tmp_path / "agenda.json")
     store.record("k1", {"acao": "ligar"})
     assert len(c.get("/api/agendamentos").json()["historico"]) == 1
