@@ -1,3 +1,18 @@
 [build]
   command = "node scripts/netlify-build.mjs"
   publish = "dist"
+
+[[headers]]
+  for = "/"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/static/app.js"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/static/app.css"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"

@@ -111,7 +111,14 @@ app.addEventListener("focusout", () => setTimeout(() => {
   if (renderPending && !isEditing()) { renderPending = false; render(); }
 }, 0));
 
+let refreshTask = null;
 async function refresh() {
+  if (refreshTask) return refreshTask;
+  refreshTask = refreshNow().finally(() => { refreshTask = null; });
+  return refreshTask;
+}
+
+async function refreshNow() {
   state.refreshing = true;
   renderWhenIdle();
   loadSchedules().then(renderWhenIdle);
@@ -625,7 +632,15 @@ function toast(msg) {
   toastTimer = setTimeout(() => (el.hidden = true), 4000);
 }
 
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+let lastResumeRefresh = 0;
+function refreshAfterResume() {
+  if (Date.now() - lastResumeRefresh < 5000) return;
+  lastResumeRefresh = Date.now();
+  refresh();
+}
+window.addEventListener("pageshow", refreshAfterResume);
+window.addEventListener("focus", refreshAfterResume);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshAfterResume(); });
 
 refresh();
 
