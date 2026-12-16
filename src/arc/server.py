@@ -463,7 +463,8 @@ def index(arc_sessao: str | None = Cookie(None)):
 @app.get("/api/deploy-config")
 def deploy_config() -> dict[str, object]:
     return {"cadastroAberto": os.getenv("ARC_CADASTRO_ABERTO") == "1",
-            "googleOAuth": bool(cloud), "modoHospedado": bool(cloud)}
+            "googleOAuth": bool(cloud) and os.getenv("SUPABASE_GOOGLE_ENABLED") == "1",
+            "modoHospedado": bool(cloud)}
 
 
 @app.get("/api/oauth/google/iniciar")
