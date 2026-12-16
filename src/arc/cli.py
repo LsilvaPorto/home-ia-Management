@@ -12,10 +12,12 @@ from arc import credentials
 from arc.auth import AuthError, AuthStore
 from arc.climate import MODES
 from arc.hon import CLIMATE_TYPE_ID, HonAuthError, HonClient, HonError, shadow_parameters
+from arc.homewhiz_cli import app as homewhiz_app
 from arc.names import normalize
 from arc.service import Service, ServiceError
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
+app.add_typer(homewhiz_app, name="homewhiz")
 
 DATA_DIR = Path.home() / ".config" / "arc"
 

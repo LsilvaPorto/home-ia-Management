@@ -39,12 +39,18 @@ const TEMP_DEBOUNCE_MS = 700;
 
 const state = {
   devices: [],
+  devicesLoaded: false,
   drafts: {}, // id -> {programa, parametros}: edições com o aparelho desligado
   busy: new Set(),
   error: null,
   schedules: [],
   history: [],
   form: null, // agendamento em edição
+  menuOpen: false,
+  profile: null,
+  profileLoading: false,
+  profileError: null,
+  honAuthUrl: null,
 };
 
 const app = document.getElementById("app");
@@ -108,6 +114,7 @@ async function refresh() {
     state.error = e.message;
   }
   state.refreshing = false;
+  state.devicesLoaded = true;
   renderWhenIdle();
 }
 
@@ -187,8 +194,68 @@ const modeVar = (programa) => `var(${(MODES[programa] || MODES.IOT_COOL).color})
 
 const ICON_POWER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v9"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>`;
 const ICON_REFRESH = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>`;
-const refreshButton = () => `<button class="icon-btn ${state.refreshing ? "busy" : ""}" data-refresh aria-label="Atualizar">${ICON_REFRESH}</button>`;
+const refreshButton = (className = "icon-btn") => `<button class="${className} ${state.refreshing ? "busy" : ""}" data-refresh aria-label="Atualizar" title="Atualizar aparelhos">${ICON_REFRESH}${className === "refresh-action" ? "<span>Atualizar</span>" : ""}</button>`;
 const ICON_BACK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>`;
+const ICON_CALENDAR = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M16 3v4M8 3v4M3 10h18M8 14h3M8 17h6"/></svg>`;
+const ICON_MENU = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>`;
+const ICON_CLOSE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
+const ICON_USER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>`;
+const ICON_LOGOUT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>`;
+
+function renderMenu() {
+  return `
+    <div class="menu-layer">
+      <button class="menu-backdrop" data-menu-close aria-label="Fechar menu"></button>
+      <nav id="main-menu" class="menu-panel" role="dialog" aria-modal="true" aria-label="Menu principal">
+        <div class="menu-heading"><strong>Menu</strong><button class="icon-btn" data-menu-close aria-label="Fechar menu">${ICON_CLOSE}</button></div>
+        <button class="menu-item" data-menu-nav="agendamentos">${ICON_CALENDAR}<span>Agendamentos</span><span class="menu-count">${state.schedules.filter((s) => s.ativo).length}</span></button>
+        <button class="menu-item" data-menu-nav="perfil">${ICON_USER}<span>Perfil</span></button>
+        <div class="menu-divider"></div>
+        <button class="menu-item danger-text" data-logout>${ICON_LOGOUT}<span>Sair</span></button>
+      </nav>
+    </div>`;
+}
+
+function renderSchedulesPage() {
+  return `
+    <header class="top page-top">
+      <button class="icon-btn" data-back aria-label="Voltar">${ICON_BACK}</button>
+      <h1>Agendamentos</h1>
+    </header>
+    <div class="schedule-page">${renderScheduleList()}</div>`;
+}
+
+function renderProfilePage() {
+  if (!state.profile && !state.profileLoading && !state.profileError) {
+    state.profileLoading = true;
+    api("/perfil").then((profile) => { state.profile = profile; })
+      .catch((error) => { state.profileError = error.message; })
+      .finally(() => { state.profileLoading = false; renderWhenIdle(); });
+  }
+  const profile = state.profile;
+  return `
+    <header class="top page-top">
+      <button class="icon-btn" data-back aria-label="Voltar">${ICON_BACK}</button>
+      <h1>Perfil</h1>
+    </header>
+    ${state.profileLoading ? `<p class="loading">Carregando perfil…</p>` : state.profileError ? `
+      <p class="note warn">${esc(state.profileError)}</p><button class="main-action secondary" data-profile-retry>Tentar novamente</button>` : `
+      <section class="profile-card">
+        <span class="profile-avatar">${esc((profile?.usuario || "?").slice(0, 1).toUpperCase())}</span>
+        <div><span class="profile-caption">Conta conectada</span><strong>${esc(profile?.usuario || "")}</strong></div>
+      </section>
+      <p class="note profile-note">Sua conta do app é separada da conta hOn. Seus aparelhos e agendamentos ficam privados nesta conta.</p>
+      <section class="profile-hon">
+        <h2>Conta hOn ${profile?.honConectada ? "conectada" : ""}</h2>
+        ${profile?.honConectada ? `<p class="note">Aparelhos carregados da sua conta hOn.</p>` : `<p class="note">Conecte a conta hOn usada no Google para carregar seus aparelhos nesta conta privada.</p>`}
+        <button class="main-action secondary" type="button" data-hon-oauth>Preparar login hOn</button>
+        ${state.honAuthUrl ? `<a class="main-action" href="${esc(state.honAuthUrl)}" target="_blank" rel="noopener">Abrir hOn e continuar com Google</a>
+        <p class="note">Após o login, cole o link de retorno <code>hon://</code>. Ele contém tokens privados; não compartilhe esse link.</p>
+        <form data-hon-form><label>Link de retorno<textarea name="retorno" rows="3" autocomplete="off" required></textarea></label>
+          <button class="main-action" type="submit">Validar e carregar aparelhos</button><p class="note" data-hon-message aria-live="polite"></p></form>` : ""}
+      </section>
+      <button class="main-action off profile-logout" data-logout>${ICON_LOGOUT} Sair da conta</button>`}`;
+}
 
 function statusLine(d) {
   if (!d.online) return "Offline";
@@ -202,27 +269,43 @@ function renderList() {
   const anyOn = state.devices.some((d) => d.ligado);
   return `
     <header class="top">
-      <h1>Ar de Casa</h1>
-      ${outdoor !== undefined ? `<span class="sub">Lá fora ${deg(outdoor)}</span>` : ""}
-      ${refreshButton()}
+      <div class="header-copy"><h1>Ar de Casa</h1><p>Conforto da casa, em um só lugar</p></div>
+      ${outdoor !== undefined ? `<span class="sub"><span>Do lado de fora</span><b>${deg(outdoor)}</b></span>` : ""}
+      <div class="header-actions">
+        <button class="icon-btn menu-toggle" data-menu-toggle aria-label="${state.menuOpen ? "Fechar menu" : "Abrir menu"}" aria-expanded="${state.menuOpen}">${state.menuOpen ? ICON_CLOSE : ICON_MENU}</button>
+      </div>
     </header>
     ${state.error ? `<p class="note warn">${esc(state.error)}</p>` : ""}
+    <div class="dashboard-grid">
+    <div class="device-panel">
+    <div class="panel-heading"><h2 class="panel-title">Ambientes</h2>${refreshButton("refresh-action")}</div>
     <div class="cards">
       ${state.devices.map((d) => `
-        <div class="card ${d.ligado ? "on" : ""} ${d.online ? "" : "offline"} ${state.busy.has(d.id) ? "busy" : ""}"
-             style="--mode:${modeVar(d.programa)}" data-open="${esc(d.id)}" role="button" tabindex="0">
-          <div class="room" aria-label="Temperatura ambiente">${deg(d.estado.tempIndoor)}</div>
-          <div class="info">
-            <div class="name">${esc(d.nome)}</div>
-            <div class="line">${statusLine(d)}</div>
+        <article class="card ${d.ligado ? "on" : ""} ${d.online ? "" : "offline"} ${state.busy.has(d.id) ? "busy" : ""}"
+             style="--mode:${modeVar(d.programa)}">
+          <div class="card-head">
+          <button class="info" data-open="${esc(d.id)}" aria-label="Abrir controles de ${esc(d.nome)}">
+            <span class="name">${esc(d.nome)}</span>
+            <span class="line">${statusLine(d)}</span>
+          </button>
+          <span class="connection ${d.online ? "online" : "offline"}"><i></i>${d.online ? "Online" : "Offline"}</span>
           </div>
-          <button class="power" data-power="${esc(d.id)}" ${d.online ? "" : "disabled"}
-                  aria-label="${d.ligado ? "Desligar" : "Ligar"} ${esc(d.nome)}">${ICON_POWER}</button>
-        </div>`).join("")}
+          <div class="card-reading">
+            <div class="room-block"><div class="room" aria-label="Temperatura ambiente">${deg(d.estado.tempIndoor)}</div><span>Temperatura no ambiente</span></div>
+            <button class="power" data-power="${esc(d.id)}" aria-label="${d.ligado ? "Desligar" : "Ligar"} ${esc(d.nome)}" ${d.online ? "" : "disabled"}>
+              ${ICON_POWER}<span>${d.ligado ? "Desligar" : "Ligar"}</span>
+            </button>
+          </div>
+          <div class="card-bottom">
+            ${d.ligado ? `<span class="mode-label" style="--mode:${modeVar(d.programa)}">${esc(MODES[d.programa]?.label || "Ligado")}${d.programa !== "IOT_FAN" ? ` · ${deg(d.estado.tempSel)}` : ""}</span>` : `<span class="mode-label">Ajuste a temperatura e o modo</span>`}
+            <button class="details-link" data-open="${esc(d.id)}">Controles ${ICON_BACK.replace("M15 5l-7 7 7 7", "M9 18l6-6-6-6")}</button>
+          </div>
+        </article>`).join("")}
     </div>
     ${anyOn ? `<div class="quick"><button class="main-action off" data-all-off style="grid-column: span 2">Desligar todos</button></div>` : ""}
-    ${renderScheduleList()}
-    <p class="footer"><button class="link" data-logout>Sair</button></p>
+    </div>
+    </div>
+    ${state.menuOpen ? renderMenu() : ""}
   `;
 }
 
@@ -244,7 +327,7 @@ function renderDetail(d) {
     if (!caps[key]) return "";
     return `<div class="seg">
       ${labels.filter(([v]) => caps[key].valores.includes(v)).map(([v, label]) => `
-        <button class="chip ${String(valores[key]) === v ? "sel" : ""}" data-param="${key}" data-value="${v}" ${disabled}>${label}</button>`).join("")}
+        <button class="chip ${String(valores[key]) === v ? "sel" : ""}" data-param="${key}" data-value="${v}" aria-pressed="${String(valores[key]) === v}" ${disabled}>${label}</button>`).join("")}
     </div>`;
   };
 
@@ -262,6 +345,8 @@ function renderDetail(d) {
     ${!d.online ? `<p class="note warn">O aparelho não está conectado à nuvem.</p>` : ""}
     ${d.online && !d.ligado ? `<p class="note">Desligado: ajuste abaixo e toque em Ligar.</p>` : ""}
 
+    <div class="detail-layout">
+    <div class="detail-primary">
     <div class="${busy ? "busy" : ""}">
     ${showTemp ? `
       <div class="dial">
@@ -274,7 +359,7 @@ function renderDetail(d) {
       <h2>Modo</h2>
       <div class="seg">
         ${Object.keys(MODES).filter((p) => d.programas[p]).map((p) => `
-          <button class="chip ${p === programa ? "sel" : ""}" data-mode="${p}" style="--mode:${modeVar(p)}" ${disabled}>${MODES[p].label}</button>`).join("")}
+          <button class="chip ${p === programa ? "sel" : ""}" data-mode="${p}" aria-pressed="${p === programa}" style="--mode:${modeVar(p)}" ${disabled}>${MODES[p].label}</button>`).join("")}
       </div>
     </section>
 
@@ -283,11 +368,14 @@ function renderDetail(d) {
       <h2>Ventilador</h2>
       <div class="seg four">
         ${FAN.filter(([v]) => fanValues.includes(v)).map(([v, label]) => `
-          <button class="chip ${String(valores.windSpeed) === v ? "sel" : ""}" data-param="windSpeed" data-value="${v}" ${disabled || (fanLock && v !== "5" ? "disabled" : "")}>${label}</button>`).join("")}
+          <button class="chip ${String(valores.windSpeed) === v ? "sel" : ""}" data-param="windSpeed" data-value="${v}" aria-pressed="${String(valores.windSpeed) === v}" ${disabled || (fanLock && v !== "5" ? "disabled" : "")}>${label}</button>`).join("")}
       </div>
       ${fanLock ? `<p class="note">Com o ${fanLock} ligado o ventilador fica no automático.</p>` : ""}
     </section>` : ""}
+    </div>
 
+    </div>
+    <div class="detail-secondary">
     ${caps.windDirectionVertical || caps.windDirectionHorizontal ? `
     ${caps.windDirectionVertical ? `<section><h2>Paleta vertical</h2>${choices("windDirectionVertical", VERTICAL)}</section>` : ""}
     ${caps.windDirectionHorizontal ? `<section><h2>Paleta horizontal</h2>${choices("windDirectionHorizontal", HORIZONTAL)}</section>` : ""}` : ""}
@@ -304,6 +392,7 @@ function renderDetail(d) {
       </div>
     </section>` : ""}
     </div>
+    </div>
 
     <button class="main-action ${d.ligado ? "off" : ""}" data-power="${esc(d.id)}" ${disabled}>
       ${busy ? "Enviando…" : d.ligado ? "Desligar" : `Ligar no ${(MODES[programa] || MODES.IOT_COOL).label.toLowerCase()}`}
@@ -313,7 +402,12 @@ function renderDetail(d) {
 
 function render() {
   const id = decodeURIComponent(location.hash.slice(1));
+  app.classList.remove("view-laundry");
+  app.classList.toggle("view-schedule", id.startsWith("agenda/"));
+  app.classList.toggle("view-schedule-list", id === "agendamentos");
+  app.classList.toggle("view-profile", id === "perfil");
   if (id.startsWith("agenda/")) {
+    app.classList.remove("view-detail", "view-dashboard", "view-profile", "view-schedule-list");
     if (!state.devices.length) {
       app.innerHTML = `<p class="loading">Carregando…</p>`;
       return;
@@ -324,8 +418,22 @@ function render() {
     return;
   }
   state.form = null;
+  if (id === "agendamentos") {
+    app.classList.remove("view-detail", "view-dashboard", "view-profile", "view-schedule");
+    if (!state.devices.length) { app.innerHTML = `<p class="loading">Carregando…</p>`; return; }
+    app.innerHTML = renderSchedulesPage();
+    return;
+  }
+  if (id === "perfil") {
+    app.classList.remove("view-detail", "view-dashboard", "view-schedule", "view-schedule-list");
+    app.innerHTML = renderProfilePage();
+    return;
+  }
   const device = id && find(id);
-  if (!state.devices.length) {
+  app.classList.toggle("view-detail", !!device);
+  app.classList.toggle("view-dashboard", !device && !id);
+  app.classList.remove("view-schedule", "view-schedule-list", "view-profile");
+  if (!state.devices.length && !state.devicesLoaded) {
     app.innerHTML = state.error ? `<p class="empty warn">${esc(state.error)}</p>` : `<p class="loading">Carregando…</p>`;
     return;
   }
@@ -341,7 +449,13 @@ function render() {
 
 // --- eventos --------------------------------------------------------------------
 
-app.addEventListener("click", (e) => {
+app.addEventListener("click", async (e) => {
+  const card = e.target.closest(".card");
+  if (card && !e.target.closest("button")) {
+    const open = card.querySelector("[data-open]");
+    if (open) location.hash = encodeURIComponent(open.dataset.open);
+    return;
+  }
   const el = e.target.closest("button, [data-open]");
   if (!el || el.disabled) return;
   if (el.closest("[data-schedule-ui]")) return scheduleClick(el, e);
@@ -354,6 +468,34 @@ app.addEventListener("click", (e) => {
     return target.ligado ? command(target.id, "desligar") : turnOn(target);
   }
   if (el.hasAttribute("data-refresh")) return refresh();
+  if (el.hasAttribute("data-menu-toggle")) {
+    state.menuOpen = !state.menuOpen;
+    render();
+    if (state.menuOpen) app.querySelector("[data-menu-nav]")?.focus();
+    return;
+  }
+  if (el.hasAttribute("data-menu-close")) {
+    state.menuOpen = false;
+    render();
+    app.querySelector("[data-menu-toggle]")?.focus();
+    return;
+  }
+  if (el.dataset.menuNav) {
+    state.menuOpen = false;
+    if (el.dataset.menuNav === "perfil") state.profileError = null;
+    return (location.hash = el.dataset.menuNav);
+  }
+  if (el.hasAttribute("data-profile-retry")) {
+    state.profileError = null;
+    state.profile = null;
+    return render();
+  }
+  if (el.hasAttribute("data-hon-oauth")) {
+    el.disabled = true;
+    try { state.honAuthUrl = (await api("/hon-oauth/iniciar", {})).url; }
+    catch (error) { toast(error.message); }
+    return renderWhenIdle();
+  }
   if (el.hasAttribute("data-logout")) {
     return fetch("/api/sair", { method: "POST" }).finally(() => location.replace("/entrar"));
   }
@@ -372,10 +514,25 @@ app.addEventListener("click", (e) => {
   if (el.dataset.param && el.dataset.value) return edit(d, { [el.dataset.param]: el.dataset.value });
 });
 
-app.addEventListener("keydown", (e) => {
-  if ((e.key === "Enter" || e.key === " ") && e.target.dataset?.open) {
-    e.preventDefault();
-    location.hash = encodeURIComponent(e.target.dataset.open);
+app.addEventListener("submit", async (e) => {
+  const form = e.target.closest("[data-hon-form]");
+  if (!form) return;
+  e.preventDefault();
+  const button = form.querySelector("button[type=submit]");
+  const message = form.querySelector("[data-hon-message]");
+  button.disabled = true;
+  message.textContent = "Validando acesso hOn…";
+  try {
+    const result = await api("/conectar-hon", { redirect_url: form.retorno.value });
+    state.profile.honConectada = true;
+    state.honAuthUrl = null;
+    message.textContent = `Conta conectada. ${result.aparelhos} aparelho(s) encontrado(s).`;
+    await refresh();
+    renderWhenIdle();
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 });
 
@@ -384,6 +541,14 @@ app.addEventListener("change", (e) => {
   const d = find(decodeURIComponent(location.hash.slice(1)));
   if (!d) return;
   if (e.target.dataset.toggle) return edit(d, exclusive(e.target.dataset.toggle, e.target.checked, view(d).caps));
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && state.menuOpen) {
+    state.menuOpen = false;
+    render();
+    app.querySelector("[data-menu-toggle]")?.focus();
+  }
 });
 
 app.addEventListener("input", (e) => {
@@ -472,9 +637,13 @@ function renderScheduleList() {
   }).join("");
   return `
     <section data-schedule-ui>
-      <h2>Agendamentos</h2>
-      ${items ? `<div class="list">${items}</div>` : `<p class="note">Nenhum agendamento ainda.</p>`}
-      <button class="main-action secondary" data-sched-new>Novo agendamento</button>
+      <div class="section-heading"><h2>Sua rotina</h2><span class="section-count">${state.schedules.filter((s) => s.ativo).length} ativos</span></div>
+      ${items ? `<div class="list">${items}</div>` : `
+        <div class="schedule-empty">
+          <span class="schedule-icon">${ICON_CALENDAR}</span>
+          <div><strong>Sem horários por enquanto</strong><p>Crie uma rotina para deixar o ar do jeito certo na hora certa.</p></div>
+        </div>`}
+      <button class="main-action secondary schedule-create" data-sched-new><span aria-hidden="true">+</span> Novo agendamento</button>
     </section>
     ${recent ? `<section data-schedule-ui><h2>Últimas execuções</h2><div class="list">${recent}</div>
       <button class="link danger" data-clear-history>${state.confirmClear ? "Toque de novo para apagar o histórico" : "Apagar histórico"}</button>

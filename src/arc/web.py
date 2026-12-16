@@ -166,7 +166,8 @@ class AgendamentoIn(BaseModel):
     ativo: bool = True
 
 
-def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | None = None) -> APIRouter:
+def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | None = None,
+                 get_schedule_store=None) -> APIRouter:
     router = APIRouter(prefix="/api")
 
     def service_for(request: Request) -> Service:
@@ -188,6 +189,11 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
             raise HTTPException(409, str(exc)) from None
 
     def store_for(request: Request) -> ScheduleStore:
+        if get_schedule_store is not None:
+            user = getattr(request.state, "usuario", None)
+            if user is None or user.startswith("chave:"):
+                raise HTTPException(403, "Entre com uma conta do app para acessar seus agendamentos.")
+            return get_schedule_store(user)
         if schedules is not None:
             return schedules
         user = getattr(request.state, "usuario", None)

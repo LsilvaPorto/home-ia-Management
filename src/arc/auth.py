@@ -80,9 +80,33 @@ class AuthStore:
             raise AuthError(f"A senha precisa ter pelo menos {MIN_PASSWORD} caracteres")
         with _lock:
             data = self._load()
-            data["users"][user] = {"senha": hash_password(password), "criado": int(time.time())}
+            data["users"].setdefault(user, {}).update({"senha": hash_password(password), "criado": int(time.time())})
             # Trocar a senha derruba as sessões abertas desse usuário.
             data["sessions"] = {k: v for k, v in data["sessions"].items() if v["usuario"] != user}
+            self._save(data)
+
+    def register(self, user: str, password: str) -> None:
+        """Cria uma conta pelo app sem substituir uma conta existente."""
+        if len(user) < 5 or len(user) > 254 or "@" not in user or "." not in user.rsplit("@", 1)[-1]:
+            raise AuthError("Informe um e-mail válido")
+        if len(password) < MIN_PASSWORD:
+            raise AuthError(f"A senha precisa ter pelo menos {MIN_PASSWORD} caracteres")
+        with _lock:
+            data = self._load()
+            if user in data["users"]:
+                raise AuthError("Já existe uma conta com esse usuário")
+            data["users"][user] = {"senha": hash_password(password), "criado": int(time.time())}
+            self._save(data)
+
+    def user_data(self, user: str) -> dict[str, Any]:
+        return self._load()["users"].get(user, {})
+
+    def update_user_data(self, user: str, **fields: Any) -> None:
+        with _lock:
+            data = self._load()
+            if user not in data["users"]:
+                raise AuthError("Usuário não existe")
+            data["users"][user].update(fields)
             self._save(data)
 
     def remove_user(self, user: str) -> None:

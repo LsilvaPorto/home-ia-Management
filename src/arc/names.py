@@ -74,3 +74,12 @@ def save_preference(mac: str, key: str, value: str, path: Path = CONFIG_PATH) ->
     config.setdefault("preferencias", {}).setdefault(mac, {})[key] = str(value)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(config, indent=2, ensure_ascii=False))
+
+
+def user_config_path(user: str, data_dir: Path | None = None) -> Path:
+    """Arquivo privado por conta, sem usar o nome do usuário como caminho."""
+    import hashlib
+
+    key = hashlib.sha256(user.encode()).hexdigest()
+    root = data_dir or Path.home() / ".config" / "arc"
+    return root / "usuarios" / key / "config.json"

@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from arc import server
+from arc import credentials, server
 from arc.auth import AuthError, AuthStore, RateLimiter
 
 
@@ -33,6 +33,8 @@ def test_sem_login_redireciona_e_recusa(ctx):
     assert c.get("/", follow_redirects=False).headers["location"] == "/entrar"
     assert c.get("/status").status_code == 401
     assert c.get("/api/aparelhos").status_code == 401
+    assert c.get("/api/lavadora").status_code == 401
+    assert c.post("/api/lavadora/consultar").status_code == 401
 
 
 def test_login_cria_sessao_e_sair_encerra(ctx):
@@ -48,6 +50,13 @@ def test_login_cria_sessao_e_sair_encerra(ctx):
     assert store.sessions() == []
 
 
+def test_perfil_exige_login_e_retorna_usuario(ctx):
+    c, _, _ = ctx
+    assert c.get("/api/perfil").status_code == 401
+    assert c.post("/api/entrar", json={"usuario": "lucas", "senha": "senha-forte"}).status_code == 200
+    assert c.get("/api/perfil").json() == {"usuario": "lucas"}
+
+
 def test_limite_de_tentativas(ctx):
     c, _, _ = ctx
     for _ in range(3):
@@ -59,6 +68,8 @@ def test_post_com_cookie_de_outro_site_e_recusado(ctx):
     c, _, _ = ctx
     c.post("/api/entrar", json={"usuario": "lucas", "senha": "senha-forte"})
     r = c.post("/ligar", json={"aparelho": "quarto"}, headers={"Origin": "http://malicioso.example"})
+    assert r.status_code == 403
+    r = c.post("/api/lavadora/consultar", headers={"Origin": "http://malicioso.example"})
     assert r.status_code == 403
 
 
@@ -91,3 +102,37 @@ def test_trocar_senha_derruba_sessoes(tmp_path):
     session = store.login("lucas", "senha-forte")
     store.set_password("lucas", "outra-senha")
     assert store.session_user(session) is None
+
+
+def test_conectar_hon_com_retorno_oauth_social(monkeypatch, tmp_path):
+    from urllib.parse import parse_qs, urlsplit
+
+    store = AuthStore(tmp_path / "auth.json")
+    store.set_password("lucas", "senha-forte")
+    monkeypatch.setattr(server, "store", store)
+    monkeypatch.setattr(server, "limiter", RateLimiter())
+    monkeypatch.setattr(server, "_hon_oauth_states", {})
+
+    class FakeHonClient:
+        def __init__(self, **kwargs):
+            self.tokens = kwargs["oauth_tokens"]
+
+        def appliances(self):
+            return [{"macAddress": "mac-1"}]
+
+        def close(self):
+            pass
+
+    from arc import hon
+    monkeypatch.setattr(hon, "HonClient", FakeHonClient)
+    c = TestClient(server.app)
+    assert c.post("/api/entrar", json={"usuario": "lucas", "senha": "senha-forte"}).status_code == 200
+    auth = c.post("/api/hon-oauth/iniciar", json={}).json()["url"]
+    params = parse_qs(urlsplit(auth).query)
+    assert params["response_type"] == ["token id_token"]
+    state = params["state"][0]
+    callback = f"hon://mobilesdk/detect/oauth/done#access_token=A&id_token=I&refresh_token=R&state={state}"
+    result = c.post("/api/conectar-hon", json={"redirect_url": callback})
+    assert result.status_code == 200 and result.json()["aparelhos"] == 1
+    saved = store.user_data("lucas")["hon_credenciais"]
+    assert credentials.decrypt_data(saved)["refresh_token"] == "R"

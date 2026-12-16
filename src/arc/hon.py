@@ -9,12 +9,17 @@ import base64
 import hashlib
 import secrets
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
 API_URL = "https://api-iot.he.services"
+HON_LOGIN_URL = "https://account2.hon-smarthome.com/services/oauth2/authorize/expid_Login"
+HON_OAUTH_CLIENT_ID = "3MVG9QDx8IX8nP5T2Ha8ofvlmjLZl5L_gvfbT9.HJvpHGKoAS_dcMN8LYpTSYeVFCraUnV.2Ag1Ki7m4znVO6"
+HON_OAUTH_REDIRECT_URI = "hon://mobilesdk/detect/oauth/done"
+HON_AUTH_URL = "https://account2.hon-smarthome.com"
 APP_VERSION = "2.27.9"
 OS = "android"
 OS_VERSION = 31
@@ -53,7 +58,8 @@ def _pkce_pair() -> tuple[str, str]:
 
 
 class HonClient:
-    def __init__(self, email: str, password: str, http: httpx.Client | None = None) -> None:
+    def __init__(self, email: str = "", password: str = "", http: httpx.Client | None = None,
+                 oauth_tokens: dict[str, Any] | None = None, on_oauth_tokens=None) -> None:
         self._email = email
         self._password = password
         self._http = http or httpx.Client(
@@ -62,6 +68,9 @@ class HonClient:
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/102.0.0.0 Safari/537.36"},
         )
         self._tokens: Tokens | None = None
+        self._oauth_tokens = dict(oauth_tokens) if oauth_tokens else None
+        self._on_oauth_tokens = on_oauth_tokens or (lambda _tokens: None)
+        self._mobile_id = str(uuid.uuid4())
 
     def close(self) -> None:
         self._http.close()
@@ -96,6 +105,14 @@ class HonClient:
         return self._tokens
 
     def _headers(self) -> dict[str, str]:
+        if self._oauth_tokens is not None:
+            self._ensure_oauth_tokens()
+            assert self._tokens
+            return {
+                "Content-Type": "application/json",
+                "cognito-token": self._tokens.cognito_token,
+                "id-token": self._tokens.id_token,
+            }
         if self._tokens is None or self._tokens.expired:
             self.authorize()
         assert self._tokens
@@ -104,6 +121,65 @@ class HonClient:
             "cognito-token": self._tokens.cognito_token,
             "id-token": self._tokens.id_token,
         }
+
+    def _ensure_oauth_tokens(self) -> None:
+        assert self._oauth_tokens is not None
+        if self._oauth_tokens.get("expires_at", 0) <= time.time() + 60:
+            self._refresh_oauth_tokens()
+        if self._tokens is None or self._tokens.expired:
+            self._get_cognito_token()
+
+    def _refresh_oauth_tokens(self) -> None:
+        assert self._oauth_tokens is not None
+        response = self._http.post(
+            f"{HON_AUTH_URL}/services/oauth2/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": HON_OAUTH_CLIENT_ID,
+                "refresh_token": self._oauth_tokens["refresh_token"],
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        try:
+            response.raise_for_status()
+            data = response.json()
+            self._oauth_tokens.update({
+                "access_token": data["access_token"],
+                "id_token": data["id_token"],
+                "refresh_token": data.get("refresh_token", self._oauth_tokens["refresh_token"]),
+                "expires_at": time.time() + int(data.get("expires_in", 28800)),
+            })
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            self._tokens = None
+            raise HonAuthError("A autorização Google/hOn expirou. Conecte a conta hOn novamente.") from None
+        self._tokens = None
+        self._on_oauth_tokens(self._oauth_tokens)
+
+    def _get_cognito_token(self) -> None:
+        assert self._oauth_tokens is not None
+        try:
+            response = self._http.post(
+                "/auth/v1/login",
+                headers={
+                    "User-Agent": "hOn/2.0.10 (iPhone; iOS 17.6.1; Scale/3.00)",
+                    "Accept": "*/*",
+                    "Content-Type": "application/json",
+                    "id-token": self._oauth_tokens["id_token"],
+                },
+                json={
+                    "appVersion": "2.0.10",
+                    "mobileId": self._mobile_id,
+                    "osVersion": "17.6.1",
+                    "os": "ios",
+                    "deviceModel": "iPhone16,2",
+                },
+            )
+            response.raise_for_status()
+            token = response.json()["cognitoUser"]["Token"]
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            self._tokens = None
+            raise HonAuthError("A hOn não aceitou a autorização Google. Tente conectar novamente.") from None
+        self._tokens = Tokens(token, self._oauth_tokens["id_token"], self._oauth_tokens.get("refresh_token", ""))
 
     # --- leitura ----------------------------------------------------------
 

@@ -42,14 +42,16 @@ def describe(ac: AirConditioner, aliases: dict[str, str]) -> str:
 
 
 class Service:
-    def __init__(self, client: HonClient | None = None) -> None:
+    def __init__(self, client: HonClient | None = None, config_path=None, config_store=None) -> None:
         if client is None:
             creds = credentials.load()
             if not creds:
                 raise ServiceError("Sem credenciais. Rode `arc login` primeiro.")
             client = HonClient(*creds)
         self.client = client
-        self.aliases = names.load_aliases()
+        self.config_path = config_path or names.CONFIG_PATH
+        self.config_store = config_store
+        self.aliases = config_store.load_aliases() if config_store else names.load_aliases(self.config_path)
         self._catalogs: dict[str, dict[str, Any]] = {}
         # Parâmetros enviados há pouco: a nuvem leva alguns segundos para refletir.
         self._pending: dict[str, tuple[float, dict[str, str]]] = {}
@@ -66,7 +68,7 @@ class Service:
 
     def devices(self) -> list[AirConditioner]:
         devices = load_all(self.client, self._catalogs)
-        prefs = names.load_preferences()
+        prefs = self.config_store.load_preferences() if self.config_store else names.load_preferences(self.config_path)
         for ac in devices:
             self._overlay(ac, prefs)
         self._cache = (time.time(), devices)
@@ -82,7 +84,8 @@ class Service:
         ac = next((d for d in devices if d.mac == mac), None)
         if ac is not None and time.time() - loaded_at > CACHE_SECONDS:
             ac.context = self.client.context(ac.appliance)
-            self._overlay(ac, names.load_preferences())
+            prefs = self.config_store.load_preferences() if self.config_store else names.load_preferences(self.config_path)
+            self._overlay(ac, prefs)
         return ac
 
     def _overlay(self, ac: AirConditioner, prefs: dict[str, dict[str, str]]) -> None:
@@ -96,7 +99,10 @@ class Service:
             shadow.setdefault(key, {})["parNewVal"] = value
 
     def remember(self, ac: AirConditioner, key: str, value: str) -> None:
-        names.save_preference(ac.mac, key, value)
+        if self.config_store:
+            self.config_store.save_preference(ac.mac, key, str(value))
+        else:
+            names.save_preference(ac.mac, key, value, self.config_path)
         ac.preferences = {**ac.preferences, key: str(value)}
 
     def send(self, ac: AirConditioner, payload: dict[str, Any]) -> None:
@@ -166,8 +172,12 @@ class Service:
         targets = self.find(query)
         if len(targets) != 1:
             raise ServiceError("Escolha um aparelho só para o apelido.")
-        names.save_alias(alias, targets[0].mac)
-        self.aliases = names.load_aliases()
+        if self.config_store:
+            self.config_store.save_alias(alias, targets[0].mac)
+            self.aliases = self.config_store.load_aliases()
+        else:
+            names.save_alias(alias, targets[0].mac, self.config_path)
+            self.aliases = names.load_aliases(self.config_path)
         return f"{targets[0].name} agora atende por '{names.normalize(alias)}'"
 
 

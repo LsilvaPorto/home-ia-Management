@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: ar-de-casa-api
+    runtime: python
+    plan: free
+    buildCommand: uv sync --frozen --no-dev
+    startCommand: uv run arc servidor rodar --porta $PORT
+    healthCheckPath: /saude
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: ARC_PUBLIC_URL
+        sync: false
+      - key: ARC_CREDENCIAL_CHAVE
+        sync: false
+      - key: ARC_COOKIE_SECURE
+        value: "1"
+      - key: ARC_CADASTRO_ABERTO
+        value: "0"

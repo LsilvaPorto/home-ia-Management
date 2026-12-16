@@ -18,6 +18,14 @@ from typing import Any, Callable
 log = logging.getLogger("arc.agenda")
 
 SCHEDULE_PATH = Path.home() / ".config" / "arc" / "agendamentos.json"
+
+
+def user_schedule_path(user: str, data_dir: Path | None = None) -> Path:
+    import hashlib
+
+    key = hashlib.sha256(user.encode()).hexdigest()
+    root = data_dir or Path.home() / ".config" / "arc"
+    return root / "usuarios" / key / "agendamentos.json"
 # Se o Mac estava dormindo no horário, ainda executa se acordar dentro dessa janela.
 GRACE = timedelta(minutes=10)
 TICK_SECONDS = 20
