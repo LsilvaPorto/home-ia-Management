@@ -12,6 +12,7 @@ import time
 import hashlib
 from pathlib import Path
 from contextlib import asynccontextmanager
+from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
@@ -45,6 +46,8 @@ _lock = threading.Lock()
 _service: Service | None = None
 _user_services: dict[str, Service] = {}
 _hon_oauth_states: dict[str, tuple[str, float]] = {}
+_auth_refresh_lock = threading.Lock()
+_refreshed_sessions: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
 def _set_cloud_cookies(response: Response, access: str, refresh: str, expires_in: int) -> None:
@@ -123,14 +126,30 @@ class MultiUserScheduler:
 
 def _auth(request: Request, response: Response, authorization: str = Header(""), arc_sessao: str | None = Cookie(None), arc_refresh: str | None = Cookie(None)) -> str:
     """Sessão do webapp (cookie) ou chave de API dos Atalhos (Bearer)."""
-    if cloud and arc_sessao:
-        try:
-            profile = cloud.user(arc_sessao)
-        except SupabaseError as exc:
-            if exc.status_code != 401 or not arc_refresh:
-                raise HTTPException(401, "sessão expirada") from None
+    if cloud and (arc_sessao or arc_refresh):
+        profile = None
+        if arc_sessao:
             try:
-                refreshed = cloud.refresh(arc_refresh)
+                profile = cloud.user(arc_sessao)
+            except SupabaseError as exc:
+                if exc.status_code != 401 or not arc_refresh:
+                    raise HTTPException(401, "sessão expirada") from None
+        if profile is None:
+            try:
+                # O app carrega aparelhos e agendamentos em paralelo. Supabase
+                # rotaciona o refresh token, então reutilizamos a mesma renovação
+                # para chamadas concorrentes com o cookie antigo.
+                with _auth_refresh_lock:
+                    now = time.time()
+                    for token, (expires, _) in list(_refreshed_sessions.items()):
+                        if expires <= now:
+                            _refreshed_sessions.pop(token, None)
+                    cached = _refreshed_sessions.get(arc_refresh)
+                    if cached and cached[0] > now:
+                        refreshed = cached[1]
+                    else:
+                        refreshed = cloud.refresh(arc_refresh)
+                        _refreshed_sessions[arc_refresh] = (now + 60, refreshed)
                 arc_sessao = refreshed["access_token"]
                 arc_refresh = refreshed["refresh_token"]
                 profile = cloud.user(arc_sessao)

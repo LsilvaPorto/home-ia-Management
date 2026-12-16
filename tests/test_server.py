@@ -104,6 +104,73 @@ def test_trocar_senha_derruba_sessoes(tmp_path):
     assert store.session_user(session) is None
 
 
+def test_sessao_supabase_renova_mesmo_com_chamadas_concorrentes(monkeypatch, tmp_path):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Lock
+    from fastapi import Request, Response
+    from arc.cloud import SupabaseError
+
+    gate = Barrier(2)
+
+    class FakeCloud:
+        refresh_calls = 0
+        lock = Lock()
+
+        def user(self, token):
+            if token == "expirado":
+                gate.wait(timeout=2)
+                raise SupabaseError("expirado", 401)
+            return {"id": "user-1"}
+
+        def refresh(self, token):
+            with self.lock:
+                self.refresh_calls += 1
+            time.sleep(0.05)
+            return {"access_token": "novo", "refresh_token": "novo-refresh", "expires_in": 3600}
+
+    fake = FakeCloud()
+    monkeypatch.setattr(server, "cloud", fake)
+    monkeypatch.setattr(server, "_refreshed_sessions", {})
+    monkeypatch.setattr(server, "store", AuthStore(tmp_path / "auth.json"))
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+             "method": "GET", "scheme": "http", "path": "/api/aparelhos",
+             "raw_path": b"/api/aparelhos", "query_string": b"", "headers": [],
+             "client": ("test", 1234), "server": ("test", 80)}
+
+    def authenticate():
+        request = Request(scope)
+        return server._auth(request, Response(), arc_sessao="expirado", arc_refresh="refresh-antigo")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        users = list(pool.map(lambda _: authenticate(), range(2)))
+    assert users == ["user-1", "user-1"]
+    assert fake.refresh_calls == 1
+
+
+def test_sessao_supabase_renova_quando_cookie_de_acesso_sumiu(monkeypatch, tmp_path):
+    from fastapi import Request, Response
+
+    class FakeCloud:
+        def refresh(self, token):
+            assert token == "refresh-only"
+            return {"access_token": "novo", "refresh_token": "novo-refresh", "expires_in": 3600}
+
+        def user(self, token):
+            assert token == "novo"
+            return {"id": "user-1"}
+
+    monkeypatch.setattr(server, "cloud", FakeCloud())
+    monkeypatch.setattr(server, "_refreshed_sessions", {})
+    monkeypatch.setattr(server, "store", AuthStore(tmp_path / "auth.json"))
+    request = Request({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                       "method": "GET", "scheme": "http", "path": "/", "raw_path": b"/",
+                       "query_string": b"", "headers": [], "client": ("test", 1234), "server": ("test", 80)})
+    response = Response()
+    assert server._auth(request, response, arc_sessao=None, arc_refresh="refresh-only") == "user-1"
+    assert "arc_sessao=novo" in response.headers["set-cookie"]
+
+
 def test_conectar_hon_com_retorno_oauth_social(monkeypatch, tmp_path):
     from urllib.parse import parse_qs, urlsplit
 

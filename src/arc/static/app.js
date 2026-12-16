@@ -58,12 +58,23 @@ const app = document.getElementById("app");
 // --- API --------------------------------------------------------------------
 
 async function api(path, body, method) {
-  const res = await fetch(`/api${path}`, {
-    method: method || (body === undefined ? "GET" : "POST"),
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: "same-origin",
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90000);
+  let res;
+  try {
+    res = await fetch(`/api${path}`, {
+      method: method || (body === undefined ? "GET" : "POST"),
+      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "same-origin",
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error.name === "AbortError") throw new Error("O servidor demorou para responder. Toque em Atualizar para tentar de novo.");
+    throw new Error("Sem conexão com o servidor. Confira a internet e tente novamente.");
+  } finally {
+    clearTimeout(timer);
+  }
   if (res.status === 401) {
     location.replace("/entrar");
     throw new Error("Sessão expirada");
@@ -414,7 +425,7 @@ function render() {
   if (id.startsWith("agenda/")) {
     app.classList.remove("view-detail", "view-dashboard", "view-profile", "view-schedule-list");
     if (!state.devices.length) {
-      app.innerHTML = `<p class="loading">Carregando…</p>`;
+      app.innerHTML = !state.devicesLoaded ? `<p class="loading">Carregando…</p>` : `<p class="empty">${esc(state.error || "Nenhum aparelho disponível. Conecte sua conta hOn e tente novamente.")}</p><button class="main-action secondary" data-refresh>Tentar novamente</button>`;
       return;
     }
     app.style.setProperty("--mode", modeVar(state.form?.programa));
@@ -425,7 +436,10 @@ function render() {
   state.form = null;
   if (id === "agendamentos") {
     app.classList.remove("view-detail", "view-dashboard", "view-profile", "view-schedule");
-    if (!state.devices.length) { app.innerHTML = `<p class="loading">Carregando…</p>`; return; }
+    if (!state.devices.length) {
+      app.innerHTML = !state.devicesLoaded ? `<p class="loading">Carregando…</p>` : `<p class="empty">${esc(state.error || "Nenhum aparelho disponível. Conecte sua conta hOn e tente novamente.")}</p><button class="main-action secondary" data-refresh>Tentar novamente</button>`;
+      return;
+    }
     app.innerHTML = renderSchedulesPage();
     return;
   }
