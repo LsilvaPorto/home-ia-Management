@@ -337,6 +337,11 @@ function renderDetail(d) {
       <h1>${esc(d.nome)}</h1>
       ${refreshButton()}
     </header>
+    <form class="device-name-form" data-name-form>
+      <label>Nomes deste aparelho<input name="nome" maxlength="40" value="${esc(d.nome)}" required></label>
+      <button class="main-action secondary" type="submit">Salvar nome</button>
+      <p class="note" data-name-message aria-live="polite"></p>
+    </form>
     <div class="temps">
       <span class="pill">Dentro <b>${deg(d.estado.tempIndoor)}</b></span>
       <span class="pill">Fora <b>${deg(d.estado.tempOutdoor)}</b></span>
@@ -515,6 +520,25 @@ app.addEventListener("click", async (e) => {
 });
 
 app.addEventListener("submit", async (e) => {
+  const nameForm = e.target.closest("[data-name-form]");
+  if (nameForm) {
+    e.preventDefault();
+    const id = decodeURIComponent(location.hash.slice(1));
+    const button = nameForm.querySelector("button[type=submit]");
+    const message = nameForm.querySelector("[data-name-message]");
+    button.disabled = true;
+    try {
+      const updated = await api(`/aparelhos/${encodeURIComponent(id)}/nome`, { nome: nameForm.querySelector("[name=nome]").value }, "PUT");
+      replace(updated);
+      message.textContent = "Nome salvo.";
+      renderWhenIdle();
+    } catch (error) {
+      message.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
   const form = e.target.closest("[data-hon-form]");
   if (!form) return;
   e.preventDefault();

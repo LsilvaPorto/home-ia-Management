@@ -68,6 +68,18 @@ def test_lista_expoe_modos_e_capacidades():
     assert d["programas"]["IOT_COOL"]["tempSel"] == {"tipo": "range", "min": 16, "max": 30, "passo": 1}
 
 
+def test_renomear_aparelho_persiste_preferencia():
+    service = FakeService(on=True)
+    c = client(service)
+    r = c.put("/api/aparelhos/m1/nome", json={"nome": "Sala"})
+    assert r.status_code == 200 and r.json()["nome"] == "Sala"
+    assert service.ac.preferences["friendlyName"] == "Sala"
+    assert c.get("/api/aparelhos").json()[0]["nome"] == "Sala"
+    assert c.put("/api/aparelhos/m1/nome", json={"nome": "  "}).status_code == 400
+    assert c.put("/api/aparelhos/m1/nome", json={"nome": "x" * 41}).status_code == 400
+    assert c.put("/api/aparelhos/desconhecido/nome", json={"nome": "Sala"}).status_code == 404
+
+
 def test_ajustar_usa_settings_e_trocar_modo_usa_start():
     service = FakeService(on=True)
     c = client(service)

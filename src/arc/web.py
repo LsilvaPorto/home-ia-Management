@@ -102,7 +102,7 @@ def device_json(ac: AirConditioner, aliases: dict[str, str]) -> dict[str, Any]:
             programs[program] = {k: _spec(v) for k, v in ac.adjustable(program).items() if k in allowed}
     return {
         "id": ac.mac,
-        "nome": display_name(ac, aliases),
+        "nome": ac.preferences.get("friendlyName") or display_name(ac, aliases),
         "modelo": ac.appliance.get("modelName"),
         "online": ac.online,
         "ligado": ac.is_on,
@@ -164,6 +164,10 @@ class AgendamentoIn(BaseModel):
     fim: str | None = None
     nome: str = ""
     ativo: bool = True
+
+
+class NomeAparelho(BaseModel):
+    nome: str
 
 
 def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | None = None,
@@ -242,6 +246,19 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
                 return [device_json(ac, service.aliases) for ac in service.devices()]
             except (HonError, ServiceError) as e:
                 raise HTTPException(502, str(e)) from None
+
+    @router.put("/aparelhos/{device_id}/nome")
+    def renomear_aparelho(request: Request, device_id: str, dados: NomeAparelho) -> dict[str, Any]:
+        nome = dados.nome.strip()
+        if not nome or len(nome) > 40:
+            raise HTTPException(400, "O nome deve ter entre 1 e 40 caracteres.")
+        with lock:
+            service: Service = service_for(request)
+            ac = service.device(device_id)
+            if ac is None:
+                raise HTTPException(404, "Aparelho não encontrado")
+            service.remember(ac, "friendlyName", nome)
+            return device_json(ac, service.aliases)
 
     @router.post("/aparelhos/{device_id}/ligar")
     def ligar(request: Request, device_id: str, cmd: Comando) -> dict[str, Any]:
