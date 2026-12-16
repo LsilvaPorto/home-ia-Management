@@ -136,3 +136,31 @@ def test_conectar_hon_com_retorno_oauth_social(monkeypatch, tmp_path):
     assert result.status_code == 200 and result.json()["aparelhos"] == 1
     saved = store.user_data("lucas")["hon_credenciais"]
     assert credentials.decrypt_data(saved)["refresh_token"] == "R"
+
+
+def test_conectar_hon_com_email_e_senha(monkeypatch, tmp_path):
+    store = AuthStore(tmp_path / "auth.json")
+    store.set_password("lucas", "senha-forte")
+    monkeypatch.setattr(server, "store", store)
+    monkeypatch.setattr(server, "limiter", RateLimiter())
+
+    class FakeHonClient:
+        def __init__(self, email, password):
+            assert (email, password) == ("conta@example.com", "senha-hon")
+
+        def appliances(self):
+            return [{"macAddress": "mac-1"}]
+
+        def close(self):
+            pass
+
+    from arc import hon
+    monkeypatch.setattr(hon, "HonClient", FakeHonClient)
+    c = TestClient(server.app)
+    assert c.post("/api/entrar", json={"usuario": "lucas", "senha": "senha-forte"}).status_code == 200
+    result = c.post("/api/conectar-hon", json={"email": "conta@example.com", "senha": "senha-hon"})
+    assert result.status_code == 200 and result.json()["aparelhos"] == 1
+    saved = store.user_data("lucas")["hon_credenciais"]
+    assert credentials.decrypt_data(saved) == {
+        "method": "password", "email": "conta@example.com", "password": "senha-hon",
+    }

@@ -247,12 +247,12 @@ function renderProfilePage() {
       <p class="note profile-note">Sua conta do app é separada da conta hOn. Seus aparelhos e agendamentos ficam privados nesta conta.</p>
       <section class="profile-hon">
         <h2>Conta hOn ${profile?.honConectada ? "conectada" : ""}</h2>
-        ${profile?.honConectada ? `<p class="note">Aparelhos carregados da sua conta hOn.</p>` : `<p class="note">Conecte a conta hOn usada no Google para carregar seus aparelhos nesta conta privada.</p>`}
-        <button class="main-action secondary" type="button" data-hon-oauth>Preparar login hOn</button>
-        ${state.honAuthUrl ? `<a class="main-action" href="${esc(state.honAuthUrl)}" target="_blank" rel="noopener">Abrir hOn e continuar com Google</a>
-        <p class="note">Após o login, cole o link de retorno <code>hon://</code>. Ele contém tokens privados; não compartilhe esse link.</p>
-        <form data-hon-form><label>Link de retorno<textarea name="retorno" rows="3" autocomplete="off" required></textarea></label>
-          <button class="main-action" type="submit">Validar e carregar aparelhos</button><p class="note" data-hon-message aria-live="polite"></p></form>` : ""}
+        ${profile?.honConectada ? `<p class="note">Aparelhos carregados da sua conta hOn. Para atualizar o acesso, informe novamente suas credenciais.</p>` : `<p class="note">Use o e-mail e a senha da hOn. Se sua conta foi criada com Google, primeiro defina uma senha em “Esqueci a senha” no app/site da hOn. A senha é enviada por conexão segura e armazenada criptografada.</p>`}
+        <form data-hon-form>
+          <label>E-mail da conta hOn<input name="email" type="email" autocomplete="username" required></label>
+          <label>Senha da conta hOn<input name="senha" type="password" autocomplete="current-password" required></label>
+          <button class="main-action" type="submit">Validar e carregar aparelhos</button><p class="note" data-hon-message aria-live="polite"></p>
+        </form>
       </section>
       <button class="main-action off profile-logout" data-logout>${ICON_LOGOUT} Sair da conta</button>`}`;
 }
@@ -523,10 +523,10 @@ app.addEventListener("submit", async (e) => {
   button.disabled = true;
   message.textContent = "Validando acesso hOn…";
   try {
-    const result = await api("/conectar-hon", { redirect_url: form.retorno.value });
+    const result = await api("/conectar-hon", { email: form.email.value, senha: form.senha.value });
     state.profile.honConectada = true;
-    state.honAuthUrl = null;
     message.textContent = `Conta conectada. ${result.aparelhos} aparelho(s) encontrado(s).`;
+    form.reset();
     await refresh();
     renderWhenIdle();
   } catch (error) {

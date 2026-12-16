@@ -384,7 +384,7 @@ def conectar_hon(dados: HonConnection, usuario: str = Depends(_auth)) -> dict[st
         # Compatibilidade para contas hOn com senha definida.
         oauth_tokens = {"method": "password", "email": dados.email.strip().lower(), "password": dados.senha}
     else:
-        raise HTTPException(400, "Cole o link de retorno do login hOn.")
+        raise HTTPException(400, "Informe o e-mail e a senha da conta hOn.")
 
     if oauth_tokens["method"] == "oauth":
         client = HonClient(oauth_tokens=oauth_tokens)
