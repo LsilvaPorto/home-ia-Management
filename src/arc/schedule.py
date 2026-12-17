@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import secrets
 import threading
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 log = logging.getLogger("arc.agenda")
 
@@ -30,6 +32,14 @@ def user_schedule_path(user: str, data_dir: Path | None = None) -> Path:
 GRACE = timedelta(minutes=10)
 TICK_SECONDS = 20
 HISTORY_SIZE = 60
+
+
+def schedule_now() -> datetime:
+    """Horário local da casa, configurável para serviços hospedados."""
+    timezone = os.getenv("ARC_SCHEDULE_TIMEZONE", "").strip()
+    if timezone:
+        return datetime.now(ZoneInfo(timezone)).replace(tzinfo=None)
+    return datetime.now()
 
 FREQUENCIES = ("uma_vez", "diario", "semanal")
 WEEKDAYS = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
@@ -239,7 +249,7 @@ class Scheduler:
     """
 
     def __init__(self, store: ScheduleStore, run_event: Callable[[Schedule, str], dict[str, str]],
-                 clock: Callable[[], datetime] = datetime.now) -> None:
+                 clock: Callable[[], datetime] = schedule_now) -> None:
         self.store = store
         self.run_event = run_event
         self.clock = clock
@@ -288,7 +298,7 @@ def _entry(s: Schedule, kind: str, when: datetime, results: dict[str, str]) -> d
         "nome": s.nome,
         "acao": kind,
         "previsto": when.isoformat(timespec="minutes"),
-        "executado": datetime.now().isoformat(timespec="seconds"),
+        "executado": schedule_now().isoformat(timespec="seconds"),
         "resultado": results,
     }
 

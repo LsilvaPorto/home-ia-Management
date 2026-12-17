@@ -126,6 +126,10 @@ class SupabaseBackend:
     def schedule_store(self, user_id: str) -> SupabaseScheduleStore:
         return SupabaseScheduleStore(self, user_id)
 
+    def schedule_users(self) -> list[str]:
+        rows = self._rest("GET", "arc_schedules", params={"select": "user_id", "limit": "1000"}) or []
+        return sorted({row["user_id"] for row in rows if row.get("user_id")})
+
 
 _config_lock = threading.RLock()
 

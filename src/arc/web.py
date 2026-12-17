@@ -14,7 +14,7 @@ from datetime import datetime
 
 from arc.climate import AirConditioner, _num
 from arc.hon import HonError
-from arc.schedule import Schedule, ScheduleStore, describe_when, next_event
+from arc.schedule import Schedule, ScheduleStore, describe_when, next_event, schedule_now
 from arc.service import Service, ServiceError, display_name
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -327,14 +327,14 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
     @router.get("/agendamentos")
     def agendamentos(request: Request) -> dict[str, Any]:
         store = store_for(request)
-        now = datetime.now()
+        now = schedule_now()
         return {"agendamentos": [schedule_json(s, now) for s in store.all()], "historico": store.history()[:20]}
 
     @router.post("/agendamentos")
     def criar_agendamento(request: Request, dados: AgendamentoIn) -> dict[str, Any]:
         schedule = Schedule(**dados.model_dump())
         validate(request, schedule)
-        return schedule_json(store_for(request).save(schedule), datetime.now())
+        return schedule_json(store_for(request).save(schedule), schedule_now())
 
     @router.put("/agendamentos/{schedule_id}")
     def editar_agendamento(request: Request, schedule_id: str, dados: AgendamentoIn) -> dict[str, Any]:
@@ -342,7 +342,7 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
         find_schedule(request, schedule_id)
         schedule = Schedule(**dados.model_dump(), id=schedule_id)
         validate(request, schedule)
-        return schedule_json(store.save(schedule), datetime.now())
+        return schedule_json(store.save(schedule), schedule_now())
 
     @router.delete("/agendamentos/historico")
     def apagar_historico(request: Request) -> dict[str, str]:
@@ -359,10 +359,15 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
 
     @router.post("/agendamentos/{schedule_id}/testar")
     def testar_agendamento(request: Request, schedule_id: str, acao: str = "ligar") -> dict[str, Any]:
-        """Mantido por compatibilidade, sem enviar comandos para aparelhos."""
-        find_schedule(request, schedule_id)
+        """Executa o teste solicitado pelo usuário para este agendamento."""
+        schedule = find_schedule(request, schedule_id)
         if acao not in ("ligar", "desligar"):
             raise HTTPException(400, "Ação inválida")
-        raise HTTPException(409, "Teste remoto desativado até o titular autorizar comandos agendados.")
+        with lock:
+            try:
+                results = run_schedule_event(service_for(request), schedule, acao)
+            except (HonError, ServiceError) as e:
+                raise HTTPException(502, str(e)) from None
+        return {"resultado": results}
 
     return router

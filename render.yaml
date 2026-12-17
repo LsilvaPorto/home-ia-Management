@@ -17,6 +17,10 @@ services:
         sync: false
       - key: ARC_CREDENCIAL_CHAVE
         sync: false
+      - key: ARC_SCHEDULER_SECRET
+        sync: false
+      - key: ARC_SCHEDULE_TIMEZONE
+        value: Europe/Lisbon
       - key: ARC_COOKIE_SECURE
         value: "1"
       - key: ARC_CADASTRO_ABERTO

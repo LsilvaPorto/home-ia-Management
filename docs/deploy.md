@@ -28,7 +28,25 @@ Depois de testar login, OAuth e conexão hOn, pode-se abrir o cadastro com
 O plano gratuito do Render adormece após 15 minutos sem tráfego e o primeiro acesso pode
 demorar aproximadamente um minuto. O filesystem local do serviço não é persistente. O
 modo hospedado grava contas, credenciais hOn cifradas, preferências e agendamentos no
-Supabase. A execução automática dos agendamentos permanece suspensa no servidor atual.
+Supabase.
+
+## Agendamentos hospedados
+
+O Supabase Cron verifica os horários uma vez por minuto. A função SQL consulta apenas
+eventos dentro da janela de execução e usa `pg_net` para chamar
+`/api/internal/agendamentos/tick` no Render. O backend executa os comandos pela conta hOn
+do usuário, aplica a janela de tolerância de dez minutos e registra o resultado. O
+horário do serviço deve usar `ARC_SCHEDULE_TIMEZONE=Europe/Lisbon`.
+
+Configure `ARC_SCHEDULER_SECRET` como um segredo aleatório no Render e guarde o mesmo
+valor no Supabase Vault com o nome `arc_scheduler_secret`. Guarde a URL HTTPS do endpoint
+Render no Vault como `arc_scheduler_url`. Nunca inclua esses valores no Git. A migration
+`0003_hosted_schedule_cron.sql` cria os jobs e a função dispatcher.
+
+Como o Render gratuito pode dormir, o primeiro disparo pode atrasar cerca de um minuto.
+O Cron só chama o serviço quando há evento próximo, então não consome as horas gratuitas
+mantendo o serviço ativo continuamente. A execução depende de o projeto Supabase e o
+serviço Render estarem disponíveis.
 
 ## Netlify
 

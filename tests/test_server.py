@@ -171,6 +171,73 @@ def test_sessao_supabase_renova_quando_cookie_de_acesso_sumiu(monkeypatch, tmp_p
     assert "arc_sessao=novo" in response.headers["set-cookie"]
 
 
+def test_tick_hospedado_exige_segredo_e_processa_contas(monkeypatch):
+    from fastapi.testclient import TestClient
+    from threading import Lock
+
+    class FakeRunner:
+        def __init__(self):
+            self.users = None
+
+        def tick(self, users):
+            self.users = users
+            return {"contas": len(users), "falhas": 0}
+
+    runner = FakeRunner()
+    monkeypatch.setenv("ARC_SCHEDULER_SECRET", "segredo-de-teste")
+    monkeypatch.setattr(server, "_hosted_scheduler", runner)
+    monkeypatch.setattr(server, "_schedule_tick_lock", Lock())
+    c = TestClient(server.app)
+    payload = {"users": ["user-1"]}
+    assert c.post("/api/internal/agendamentos/tick", json=payload).status_code == 404
+    response = c.post("/api/internal/agendamentos/tick", json=payload,
+                      headers={"x-arc-scheduler-secret": "segredo-de-teste"})
+    assert response.status_code == 200 and response.json()["contas"] == 1
+    assert runner.users == ["user-1"]
+
+
+def test_agendador_hospedado_dispara_evento_vencido(monkeypatch):
+    from datetime import timedelta
+    from arc.schedule import Schedule, schedule_now
+
+    class FakeStore:
+        def __init__(self):
+            self.schedule = Schedule(aparelhos=["mac-1"], inicio=(schedule_now() - timedelta(minutes=1)).strftime("%H:%M"),
+                                     data=schedule_now().date().isoformat(), frequencia="uma_vez", id="ag-1")
+            self.done = set()
+            self.runs = []
+
+        def all(self):
+            return [self.schedule]
+
+        def done_keys(self):
+            return self.done.copy()
+
+        def record(self, key, entry):
+            self.done.add(key)
+            self.runs.append((key, entry))
+
+        def save(self, schedule):
+            self.schedule = schedule
+
+    fake_store = FakeStore()
+
+    class FakeCloud:
+        def schedule_store(self, user_id):
+            assert user_id == "user-1"
+            return fake_store
+
+    monkeypatch.setattr(server, "cloud", FakeCloud())
+    monkeypatch.setattr(server, "_get_user_service", lambda _user: object())
+    calls = []
+    monkeypatch.setattr(server, "run_schedule_event", lambda _service, schedule, kind: calls.append((schedule.id, kind)) or {"mac-1": "ok"})
+    runner = server.MultiUserScheduler()
+    result = runner.tick(["user-1"])
+    assert result == {"contas": 1, "falhas": 0}
+    assert calls == [("ag-1", "ligar")]
+    assert fake_store.runs[0][1]["resultado"] == {"mac-1": "ok"}
+
+
 def test_conectar_hon_com_retorno_oauth_social(monkeypatch, tmp_path):
     from urllib.parse import parse_qs, urlsplit
 

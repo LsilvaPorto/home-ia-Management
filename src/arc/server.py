@@ -10,13 +10,15 @@ import secrets
 import threading
 import time
 import hashlib
+import hmac
+import logging
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from pydantic import BaseModel
 
 from arc.auth import AuthError, AuthStore, RateLimiter
@@ -26,15 +28,14 @@ from arc.hon import HonError
 from arc.homewhiz_web import build_router as build_homewhiz_router
 from arc.names import normalize
 from arc.service import Service, ServiceError
-from arc.schedule import ScheduleStore
-from arc.web import STATIC_DIR, build_router
+from arc.schedule import Schedule, Scheduler, ScheduleStore, schedule_now
+from arc.web import STATIC_DIR, build_router, run_schedule_event
+
+log = logging.getLogger("arc.servidor")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    scheduler = MultiUserScheduler()
-    scheduler.start()
     yield
-    scheduler.stop()
 
 
 app = FastAPI(title="arc", docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -48,6 +49,7 @@ _user_services: dict[str, Service] = {}
 _hon_oauth_states: dict[str, tuple[str, float]] = {}
 _auth_refresh_lock = threading.Lock()
 _refreshed_sessions: dict[str, tuple[float, dict[str, Any]]] = {}
+_schedule_tick_lock = threading.Lock()
 
 
 def _set_cloud_cookies(response: Response, access: str, refresh: str, expires_in: int) -> None:
@@ -108,21 +110,35 @@ def _get_user_service(user: str) -> Service:
 
 
 class MultiUserScheduler:
-    """Mantém a thread pronta; execução remota exige uma política por usuário."""
+    """Executa os horários vencidos para as contas solicitadas pelo Cron do Supabase."""
     def __init__(self) -> None:
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._loop, name="arc-agenda-contas", daemon=True)
+        self._schedulers: dict[str, Scheduler] = {}
 
-    def start(self) -> None:
-        self._thread.start()
+    def tick(self, users: list[str]) -> dict[str, int]:
+        if cloud is None:
+            raise RuntimeError("Agendamentos hospedados exigem Supabase.")
+        completed = errors = 0
+        for user in sorted(set(users)):
+            schedule_store = cloud.schedule_store(user)
+            scheduler = self._schedulers.get(user)
+            if scheduler is None:
+                def run_event(item: Schedule, kind: str, owner: str = user) -> dict[str, str]:
+                    try:
+                        return run_schedule_event(_get_user_service(owner), item, kind)
+                    except Exception:
+                        # Não registra detalhes de rede nem credenciais em logs/histórico.
+                        return {"*": "erro: não foi possível acessar a conta hOn"}
 
-    def stop(self) -> None:
-        self._stop.set()
-
-    def _loop(self) -> None:
-        # Não execute comandos em aparelhos de terceiros automaticamente.
-        # A política de autorização de agendamentos precisa ser definida primeiro.
-        self._stop.wait()
+                scheduler = Scheduler(schedule_store, run_event, clock=schedule_now)
+                self._schedulers[user] = scheduler
+            try:
+                with _lock:
+                    scheduler.tick()
+                completed += 1
+            except Exception:
+                errors += 1
+                log.warning("Falha ao verificar agendamentos de uma conta hospedada")
+        return {"contas": completed, "falhas": errors}
 
 def _auth(request: Request, response: Response, authorization: str = Header(""), arc_sessao: str | None = Cookie(None), arc_refresh: str | None = Cookie(None)) -> str:
     """Sessão do webapp (cookie) ou chave de API dos Atalhos (Bearer)."""
@@ -241,6 +257,31 @@ def ajustar(p: Pedido, request: Request, user: str = Depends(_auth)) -> PlainTex
 app.include_router(build_router(_get_user_service, _lock,
                                  get_schedule_store=cloud.schedule_store if cloud else None),
                    dependencies=[Depends(_auth)])
+
+
+class ScheduleTickRequest(BaseModel):
+    users: list[str]
+
+
+_hosted_scheduler = MultiUserScheduler()
+
+
+@app.post("/api/internal/agendamentos/tick")
+def tick_agendamentos_hospedados(
+    dados: ScheduleTickRequest,
+    x_arc_scheduler_secret: str | None = Header(None, alias="x-arc-scheduler-secret"),
+) -> dict[str, int | bool]:
+    expected = os.getenv("ARC_SCHEDULER_SECRET", "")
+    if not expected or not x_arc_scheduler_secret or not hmac.compare_digest(expected, x_arc_scheduler_secret):
+        raise HTTPException(404, "Não encontrado")
+    if not dados.users or len(dados.users) > 100:
+        raise HTTPException(400, "Lista de contas inválida.")
+    if not _schedule_tick_lock.acquire(blocking=False):
+        return JSONResponse({"ok": True, "em_execucao": True}, status_code=202)
+    try:
+        return {"ok": True, **_hosted_scheduler.tick(dados.users)}
+    finally:
+        _schedule_tick_lock.release()
 
 
 def _owner_only(request: Request) -> None:
