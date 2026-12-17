@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from arc.auth import AuthError, AuthStore, RateLimiter
 from arc import credentials, names
@@ -318,8 +318,19 @@ class Login(BaseModel):
     senha: str
 
 
-class Cadastro(Login):
-    pass
+class Cadastro(BaseModel):
+    usuario: str = Field(min_length=3, max_length=254)
+    senha: str = Field(min_length=8, max_length=128)
+
+    @field_validator("usuario")
+    @classmethod
+    def email_valido(cls, value: str) -> str:
+        value = value.strip().lower()
+        # Impede que cadastro sem e-mail seja interpretado como login anônimo.
+        import re
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+            raise ValueError("Informe um e-mail válido.")
+        return value
 
 
 class HonConnection(BaseModel):
@@ -337,7 +348,7 @@ def cadastrar(dados: Cadastro, request: Request, response: Response) -> dict[str
         if not limiter.allow(ip):
             raise HTTPException(429, "Muitas tentativas. Espere alguns minutos.")
         try:
-            session = cloud.sign_up(dados.usuario.strip().lower(), dados.senha)
+            session = cloud.sign_up(dados.usuario, dados.senha)
             if session.get("access_token") and session.get("refresh_token"):
                 _set_cloud_cookies(response, session["access_token"], session["refresh_token"], session.get("expires_in", 3600))
             if session.get("user", {}).get("id"):

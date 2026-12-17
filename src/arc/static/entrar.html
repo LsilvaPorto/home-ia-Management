@@ -40,6 +40,7 @@
     }).catch(() => {});
     document.getElementById("cadastro").addEventListener("click", async () => {
       const button = document.getElementById("cadastro");
+      if (!form.reportValidity()) return;
       button.disabled = true;
       erro.hidden = true;
       try {
@@ -58,6 +59,7 @@
     });
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!form.reportValidity()) return;
       const button = form.querySelector("button");
       button.disabled = true;
       erro.hidden = true;

@@ -50,6 +50,15 @@ def test_login_cria_sessao_e_sair_encerra(ctx):
     assert store.sessions() == []
 
 
+def test_cadastro_recusa_dados_vazios_ou_email_invalido(ctx, monkeypatch):
+    c, _, _ = ctx
+    monkeypatch.setattr(server, "cloud", object())
+    monkeypatch.setenv("ARC_CADASTRO_ABERTO", "1")
+    assert c.post("/api/cadastrar", json={"usuario": "", "senha": ""}).status_code == 422
+    assert c.post("/api/cadastrar", json={"usuario": "lucas", "senha": "senha-forte"}).status_code == 422
+    assert c.post("/api/cadastrar", json={"usuario": "amigo@example.com", "senha": "curta"}).status_code == 422
+
+
 def test_perfil_exige_login_e_retorna_usuario(ctx):
     c, _, _ = ctx
     assert c.get("/api/perfil").status_code == 401
