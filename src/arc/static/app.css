@@ -391,6 +391,23 @@ button:not(:disabled):active { transform: scale(.98); }
   .main-action:not(:disabled):hover { filter: brightness(.94); }
 }
 
+main.view-temporizador { max-width: 640px; }
+.view-temporizador .timer-intro { margin: -8px 0 18px; color: var(--muted); }
+.view-temporizador .timer-hours .chip { padding: 10px 4px; font-size: 14px; }
+.timer-summary { display: flex; align-items: center; gap: 14px; margin-top: 22px; padding: 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+.timer-clock { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 50%; background: var(--surface-2); color: var(--accent); }
+.timer-clock svg { width: 23px; height: 23px; }
+.timer-summary strong { display: block; font-size: 14px; }
+.timer-summary p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.view-temporizador .timer-submit { margin-top: 18px; }
+.view-temporizador .timer-note { margin-top: 10px; line-height: 1.45; }
+.timer-section-heading { margin-bottom: 8px; }
+.timer-list { display: grid; gap: 8px; }
+.timer-active { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 15px; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); }
+.timer-active strong { display: block; font-size: 14px; }
+.timer-active small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+.timer-cancel { flex: none; padding: 8px 4px 8px 10px; border: 0; background: transparent; color: var(--danger); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+
 @media (min-width: 760px) {
   main { max-width: 1120px; padding: 36px 32px 48px; }
   main.view-dashboard { max-width: 1280px; }

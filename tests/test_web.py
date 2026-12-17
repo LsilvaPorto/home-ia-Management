@@ -1,5 +1,6 @@
 import copy
 import threading
+from datetime import datetime
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -173,3 +174,36 @@ def test_agendamentos_api(tmp_path):
     assert "k1" in store.done_keys()  # continua sabendo o que já rodou
     assert c.delete(f"/api/agendamentos/{created['id']}").status_code == 200
     assert c.get("/api/agendamentos").json()["agendamentos"] == []
+
+
+def test_temporizador_salva_desligamento_unico_sem_enviar_comando(tmp_path, monkeypatch):
+    from arc.schedule import ScheduleStore
+    import arc.web
+
+    now = datetime(2026, 12, 17, 20, 54, 30)
+    monkeypatch.setattr(arc.web, "schedule_now", lambda: now)
+    service = FakeService(on=True)
+    store = ScheduleStore(tmp_path / "timers.json")
+    c = client(service, store)
+
+    response = c.post("/api/temporizadores", json={"aparelhos": ["m1"], "horas": 3})
+    assert response.status_code == 200
+    timer = response.json()
+    assert timer["nome"] == "Temporizador · 3 horas"
+    assert timer["programa"] is None
+    assert timer["frequencia"] == "uma_vez"
+    assert timer["data"] == "2026-12-17" and timer["inicio"] == "23:55"
+    assert timer["proximo"] == {"acao": "desligar", "quando": "2026-12-17T23:55"}
+    assert service.sent == []
+    assert len(c.get("/api/agendamentos").json()["agendamentos"]) == 1
+
+    assert c.delete(f"/api/temporizadores/{timer['id']}").status_code == 200
+    assert store.all() == []
+
+
+def test_temporizador_valida_duracao_e_aparelhos():
+    c = client(FakeService(on=True))
+    assert c.post("/api/temporizadores", json={"aparelhos": ["m1"], "horas": 0}).status_code == 422
+    assert c.post("/api/temporizadores", json={"aparelhos": ["m1"], "horas": 13}).status_code == 422
+    assert c.post("/api/temporizadores", json={"aparelhos": ["ausente"], "horas": 2}).status_code == 400
+    assert c.post("/api/temporizadores", json={"aparelhos": ["m1", "m1"], "horas": 2}).status_code == 400

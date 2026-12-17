@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from dataclasses import asdict, fields
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from arc.climate import AirConditioner, _num
 from arc.hon import HonError
@@ -153,6 +153,11 @@ def schedule_json(s: Schedule, now: datetime) -> dict[str, Any]:
     }
 
 
+def is_timer(schedule: Schedule) -> bool:
+    """Identifica timers para mantê-los separados das rotinas na interface."""
+    return schedule.programa is None and schedule.frequencia == "uma_vez" and schedule.nome.startswith("Temporizador · ")
+
+
 class AgendamentoIn(BaseModel):
     aparelhos: list[str]
     inicio: str
@@ -164,6 +169,11 @@ class AgendamentoIn(BaseModel):
     fim: str | None = None
     nome: str = ""
     ativo: bool = True
+
+
+class TemporizadorIn(BaseModel):
+    aparelhos: list[str] = Field(min_length=1, max_length=12)
+    horas: int = Field(ge=1, le=12)
 
 
 class NomeAparelho(BaseModel):
@@ -329,6 +339,43 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
         store = store_for(request)
         now = schedule_now()
         return {"agendamentos": [schedule_json(s, now) for s in store.all()], "historico": store.history()[:20]}
+
+    @router.post("/temporizadores")
+    def criar_temporizador(request: Request, dados: TemporizadorIn) -> dict[str, Any]:
+        with lock:
+            available = {device.mac for device in service_for(request).devices()}
+        if any(device_id not in available for device_id in dados.aparelhos):
+            raise HTTPException(400, "Um ou mais aparelhos não estão disponíveis na sua conta hOn.")
+        if len(set(dados.aparelhos)) != len(dados.aparelhos):
+            raise HTTPException(400, "Há aparelhos repetidos na seleção.")
+
+        # A fila existente e o Cron do Supabase executam o desligamento no horário.
+        target = schedule_now() + timedelta(hours=dados.horas)
+        if target.second or target.microsecond:
+            target = (target + timedelta(minutes=1)).replace(second=0, microsecond=0)
+        unit = "hora" if dados.horas == 1 else "horas"
+        schedule = Schedule(
+            aparelhos=dados.aparelhos,
+            inicio=target.strftime("%H:%M"),
+            programa=None,
+            frequencia="uma_vez",
+            data=target.date().isoformat(),
+            nome=f"Temporizador · {dados.horas} {unit}",
+        )
+        try:
+            schedule.validate()
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return schedule_json(store_for(request).save(schedule), schedule_now())
+
+    @router.delete("/temporizadores/{schedule_id}")
+    def apagar_temporizador(request: Request, schedule_id: str) -> dict[str, str]:
+        store = store_for(request)
+        schedule = store.get(schedule_id)
+        if schedule is None or not is_timer(schedule):
+            raise HTTPException(404, "Temporizador não encontrado")
+        store.delete(schedule_id)
+        return {"ok": "sim"}
 
     @router.post("/agendamentos")
     def criar_agendamento(request: Request, dados: AgendamentoIn) -> dict[str, Any]:

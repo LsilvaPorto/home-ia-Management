@@ -44,7 +44,12 @@ const state = {
   busy: new Set(),
   error: null,
   schedules: [],
+  timers: [],
   history: [],
+  schedulesLoaded: false,
+  timerForm: null,
+  timerSaving: false,
+  timerConfirmDelete: null,
   form: null, // agendamento em edição
   menuOpen: false,
   profile: null,
@@ -90,10 +95,13 @@ async function api(path, body, method) {
 async function loadSchedules() {
   try {
     const data = await api("/agendamentos");
-    state.schedules = data.agendamentos;
+    state.timers = data.agendamentos.filter(isTimerSchedule);
+    state.schedules = data.agendamentos.filter((s) => !isTimerSchedule(s));
     state.history = data.historico;
   } catch (e) {
     toast(e.message);
+  } finally {
+    state.schedulesLoaded = true;
   }
 }
 
@@ -218,6 +226,7 @@ const ICON_CALENDAR = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 const ICON_MENU = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>`;
 const ICON_CLOSE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
 const ICON_USER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>`;
+const ICON_TIMER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/></svg>`;
 const ICON_LOGOUT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>`;
 
 function renderMenu() {
@@ -227,6 +236,7 @@ function renderMenu() {
       <nav id="main-menu" class="menu-panel" role="dialog" aria-modal="true" aria-label="Menu principal">
         <div class="menu-heading"><strong>Menu</strong><button class="icon-btn" data-menu-close aria-label="Fechar menu">${ICON_CLOSE}</button></div>
         <button class="menu-item" data-menu-nav="agendamentos">${ICON_CALENDAR}<span>Agendamentos</span><span class="menu-count">${state.schedules.filter((s) => s.ativo).length}</span></button>
+        <button class="menu-item" data-menu-nav="temporizador">${ICON_TIMER}<span>Temporizador</span><span class="menu-count">${state.timers.filter((s) => s.ativo && s.proximo).length}</span></button>
         <button class="menu-item" data-menu-nav="perfil">${ICON_USER}<span>Perfil</span></button>
         <div class="menu-divider"></div>
         <button class="menu-item danger-text" data-logout>${ICON_LOGOUT}<span>Sair</span></button>
@@ -428,6 +438,7 @@ function render() {
   app.classList.remove("view-laundry");
   app.classList.toggle("view-schedule", id.startsWith("agenda/"));
   app.classList.toggle("view-schedule-list", id === "agendamentos");
+  app.classList.toggle("view-temporizador", id === "temporizador");
   app.classList.toggle("view-profile", id === "perfil");
   if (id.startsWith("agenda/")) {
     app.classList.remove("view-detail", "view-dashboard", "view-profile", "view-schedule-list");
@@ -448,6 +459,19 @@ function render() {
       return;
     }
     app.innerHTML = renderSchedulesPage();
+    return;
+  }
+  if (id === "temporizador") {
+    app.classList.remove("view-detail", "view-dashboard", "view-profile", "view-schedule", "view-schedule-list");
+    if (!state.devicesLoaded) {
+      app.innerHTML = `<p class="loading">Carregando…</p>`;
+      return;
+    }
+    if (!state.timerForm) {
+      const first = state.devices.find((device) => device.online);
+      state.timerForm = { aparelhos: first ? [first.id] : [], horas: 3 };
+    }
+    app.innerHTML = renderTimerPage();
     return;
   }
   if (id === "perfil") {
@@ -484,6 +508,7 @@ app.addEventListener("click", async (e) => {
   }
   const el = e.target.closest("button, [data-open]");
   if (!el || el.disabled) return;
+  if (el.closest("[data-timer-ui]")) return timerClick(el);
   if (el.closest("[data-schedule-ui]")) return scheduleClick(el, e);
   const id = decodeURIComponent(location.hash.slice(1));
   const d = find(id);
@@ -650,6 +675,65 @@ const DAYS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 const FREQ = [["uma_vez", "Uma vez"], ["diario", "Todo dia"], ["semanal", "Dias da semana"]];
 
 const deviceName = (mac) => find(mac)?.nome || mac;
+const isTimerSchedule = (schedule) => !schedule.programa && schedule.frequencia === "uma_vez" && schedule.nome?.startsWith("Temporizador · ");
+
+function timerTargetLabel(hours) {
+  const timestamp = Math.ceil((Date.now() + hours * 3600000) / 60000) * 60000;
+  const target = new Date(timestamp);
+  const fmt = (options) => new Intl.DateTimeFormat("pt-BR", { timeZone: "Europe/Lisbon", ...options }).format(target);
+  const date = fmt({ day: "2-digit", month: "2-digit" });
+  const today = new Intl.DateTimeFormat("pt-BR", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" }).format(new Date());
+  const tomorrow = new Intl.DateTimeFormat("pt-BR", { timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit" }).format(new Date(Date.now() + 24 * 3600000));
+  const day = date === today ? "Hoje" : date === tomorrow ? "Amanhã" : date;
+  return `${day} às ${fmt({ hour: "2-digit", minute: "2-digit" })} · horário de Lisboa`;
+}
+
+function renderTimerPage() {
+  const form = state.timerForm;
+  const selected = form.aparelhos.map(find).filter(Boolean);
+  const active = state.timers.filter((schedule) => schedule.ativo && schedule.proximo);
+  const devices = state.devices.map((device) => `
+    <button class="chip ${form.aparelhos.includes(device.id) ? "sel" : ""}" data-timer-device="${esc(device.id)}" ${device.online ? "" : "disabled"}>
+      ${esc(device.nome)}${device.online ? "" : " · offline"}
+    </button>`).join("");
+  const timers = active.map((schedule) => {
+    const names = schedule.aparelhos.map(deviceName);
+    const label = names.length > 1 ? names.join(" + ") : names[0] || "Aparelho";
+    const confirm = state.timerConfirmDelete === schedule.id;
+    return `<div class="timer-active">
+      <div><strong>${esc(label)}</strong><small>Desliga ${whenLabel(schedule.proximo.quando)}</small></div>
+      <button class="timer-cancel" data-timer-delete="${esc(schedule.id)}">${confirm ? "Confirmar" : "Cancelar"}</button>
+    </div>`;
+  }).join("");
+
+  return `<div data-timer-ui>
+    <header class="top page-top">
+      <button class="icon-btn" data-back aria-label="Voltar">${ICON_BACK}</button>
+      <h1>Temporizador</h1>
+    </header>
+    <p class="timer-intro">Escolha os aparelhos e quando devem desligar.</p>
+    <section>
+      <h2>Aparelhos</h2>
+      ${devices ? `<div class="seg">${devices}</div>` : `<p class="note">Nenhum aparelho foi encontrado na conta hOn.</p>`}
+    </section>
+    <section>
+      <h2>Desligar depois de</h2>
+      <div class="seg four timer-hours">
+        ${Array.from({ length: 12 }, (_, i) => i + 1).map((hours) => `<button class="chip ${form.horas === hours ? "sel" : ""}" data-timer-hours="${hours}" aria-pressed="${form.horas === hours}">${hours} h</button>`).join("")}
+      </div>
+    </section>
+    <div class="timer-summary">
+      <span class="timer-clock" aria-hidden="true">${ICON_TIMER}</span>
+      <div><strong>Desligamento previsto</strong><p>${esc(timerTargetLabel(form.horas))}</p></div>
+    </div>
+    <button class="main-action timer-submit" data-timer-save ${selected.length ? "" : "disabled"}>${state.timerSaving ? "Salvando…" : "Programar desligamento"}</button>
+    <p class="note timer-note">O timer fica salvo na nuvem. Você pode fechar o app e cancelar por esta tela. No Render gratuito, pode haver atraso se o serviço estiver dormindo.</p>
+    <section>
+      <div class="section-heading timer-section-heading"><h2>Timers ativos</h2><span class="section-count">${active.length}</span></div>
+      ${!state.schedulesLoaded ? `<p class="loading">Carregando timers…</p>` : timers ? `<div class="timer-list">${timers}</div>` : `<p class="note">Nenhum timer ativo.</p>`}
+    </section>
+  </div>`;
+}
 
 function scheduleSummary(s) {
   if (!s.programa) return "Desligar";
@@ -683,7 +767,7 @@ function renderScheduleList() {
       </button>
       <span class="switch"><input type="checkbox" aria-label="Ativo" data-sched-active="${esc(s.id)}" ${s.ativo ? "checked" : ""}><span></span></span>
     </div>`).join("");
-  const recent = state.history.slice(0, 5).map((h) => {
+  const recent = state.history.filter((h) => !h.nome?.startsWith("Temporizador · ")).slice(0, 5).map((h) => {
     const ok = Object.values(h.resultado).every((r) => r === "ok");
     const detail = ok ? "ok" : Object.entries(h.resultado).map(([mac, r]) => `${mac === "*" ? "" : deviceName(mac) + ": "}${r}`).join("; ");
     return `<div class="row"><span class="label">${h.acao} · ${whenLabel(h.previsto)}<br><span class="hint ${ok ? "" : "warn"}">${esc(h.nome || "")} ${esc(detail)}</span></span></div>`;
@@ -868,6 +952,53 @@ function formBody(f) {
     frequencia: f.frequencia, dias: f.dias, data: f.frequencia === "uma_vez" ? f.data : null,
     inicio: f.inicio, fim: on ? f.fim : null, ativo: f.ativo,
   };
+}
+
+async function timerClick(el) {
+  const form = state.timerForm;
+  const d = el.dataset;
+  if ("back" in d) return (location.hash = "");
+  if (d.timerDevice) {
+    form.aparelhos = form.aparelhos.includes(d.timerDevice)
+      ? form.aparelhos.filter((id) => id !== d.timerDevice)
+      : [...form.aparelhos, d.timerDevice];
+    return render();
+  }
+  if (d.timerHours) {
+    form.horas = Number(d.timerHours);
+    return render();
+  }
+  if ("timerSave" in d) {
+    if (!form.aparelhos.length || state.timerSaving) return;
+    state.timerSaving = true;
+    render();
+    try {
+      await api("/temporizadores", { aparelhos: form.aparelhos, horas: form.horas });
+      await loadSchedules();
+      toast("Temporizador programado");
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      state.timerSaving = false;
+      renderWhenIdle();
+    }
+    return;
+  }
+  if (d.timerDelete) {
+    if (state.timerConfirmDelete !== d.timerDelete) {
+      state.timerConfirmDelete = d.timerDelete;
+      return render();
+    }
+    state.timerConfirmDelete = null;
+    try {
+      await api(`/temporizadores/${encodeURIComponent(d.timerDelete)}`, undefined, "DELETE");
+      await loadSchedules();
+      toast("Temporizador cancelado");
+    } catch (error) {
+      toast(error.message);
+    }
+    return render();
+  }
 }
 
 async function scheduleClick(el, e) {
