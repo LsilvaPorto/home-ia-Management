@@ -727,7 +727,7 @@ function renderTimerPage() {
       <div><strong>Desligamento previsto</strong><p>${esc(timerTargetLabel(form.horas))}</p></div>
     </div>
     <button class="main-action timer-submit" data-timer-save ${selected.length ? "" : "disabled"}>${state.timerSaving ? "Salvando…" : "Programar desligamento"}</button>
-    <p class="note timer-note">O timer fica salvo na nuvem. Você pode fechar o app e cancelar por esta tela. No Render gratuito, pode haver atraso se o serviço estiver dormindo.</p>
+    <p class="note timer-note">O timer fica salvo na nuvem. Você pode fechar o app e cancelar por esta tela.</p>
     <section>
       <div class="section-heading timer-section-heading"><h2>Timers ativos</h2><span class="section-count">${active.length}</span></div>
       ${!state.schedulesLoaded ? `<p class="loading">Carregando timers…</p>` : timers ? `<div class="timer-list">${timers}</div>` : `<p class="note">Nenhum timer ativo.</p>`}
