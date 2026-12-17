@@ -42,6 +42,7 @@ const state = {
   devicesLoaded: false,
   drafts: {}, // id -> {programa, parametros}: edições com o aparelho desligado
   busy: new Set(),
+  commandPhase: new Map(),
   error: null,
   schedules: [],
   timers: [],
@@ -132,8 +133,8 @@ async function refreshNow() {
   loadSchedules().then(renderWhenIdle);
   try {
     const devices = await api("/aparelhos");
-    // Não sobrescreve um aparelho com comando em andamento.
-    state.devices = devices.map((d) => (state.busy.has(d.id) ? find(d.id) || d : d));
+    // Durante a verificação, aceita o estado novo. Ao enviar, preserva a resposta otimista.
+    state.devices = devices.map((d) => (state.commandPhase.get(d.id) === "send" ? find(d.id) || d : d));
     state.loadedAt = Date.now();
     state.error = null;
   } catch (e) {
@@ -146,9 +147,20 @@ async function refreshNow() {
 
 let confirmTimer;
 async function command(id, action, body = {}) {
+  if (state.busy.has(id)) return;
   state.busy.add(id);
+  state.commandPhase.set(id, "sync");
   render();
   try {
+    // Renovar a sessão web e as credenciais hOn antes de qualquer escrita.
+    await refresh();
+    if (state.error) throw new Error(`Não foi possível sincronizar. O comando não foi enviado. ${state.error}`);
+    const current = find(id);
+    if (!current) throw new Error("Aparelho não encontrado após a sincronização. Atualize e tente novamente.");
+    if (!current.online) throw new Error(`${current.nome} está offline. O comando não foi enviado.`);
+
+    state.commandPhase.set(id, "send");
+    render();
     const updated = await api(`/aparelhos/${encodeURIComponent(id)}/${action}`, body);
     replace(updated);
     if (action !== "ajustar") delete state.drafts[id];
@@ -158,6 +170,7 @@ async function command(id, action, body = {}) {
     toast(e.message);
   } finally {
     state.busy.delete(id);
+    state.commandPhase.delete(id);
     render();
   }
 }
@@ -320,8 +333,8 @@ function renderList() {
           </div>
           <div class="card-reading">
             <div class="room-block"><div class="room" aria-label="Temperatura ambiente">${deg(d.estado.tempIndoor)}</div><span>Temperatura no ambiente</span></div>
-            <button class="power" data-power="${esc(d.id)}" aria-label="${d.ligado ? "Desligar" : "Ligar"} ${esc(d.nome)}" ${d.online ? "" : "disabled"}>
-              ${ICON_POWER}<span>${d.ligado ? "Desligar" : "Ligar"}</span>
+            <button class="power" data-power="${esc(d.id)}" aria-label="${d.ligado ? "Desligar" : "Ligar"} ${esc(d.nome)}" ${d.online && !state.busy.has(d.id) ? "" : "disabled"}>
+              ${ICON_POWER}<span>${state.busy.has(d.id) ? (state.commandPhase.get(d.id) === "sync" ? "Verificando…" : "Enviando…") : d.ligado ? "Desligar" : "Ligar"}</span>
             </button>
           </div>
           <div class="card-bottom">
@@ -428,7 +441,7 @@ function renderDetail(d) {
     </div>
 
     <button class="main-action ${d.ligado ? "off" : ""}" data-power="${esc(d.id)}" ${disabled}>
-      ${busy ? "Enviando…" : d.ligado ? "Desligar" : `Ligar no ${(MODES[programa] || MODES.IOT_COOL).label.toLowerCase()}`}
+      ${busy ? (state.commandPhase.get(d.id) === "sync" ? "Verificando conexão…" : "Enviando…") : d.ligado ? "Desligar" : `Ligar no ${(MODES[programa] || MODES.IOT_COOL).label.toLowerCase()}`}
     </button>
   `;
 }
