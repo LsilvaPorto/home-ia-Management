@@ -152,11 +152,11 @@ async function command(id, action, body = {}) {
   state.commandPhase.set(id, "sync");
   render();
   try {
-    // Renovar a sessão web e as credenciais hOn antes de qualquer escrita.
-    await refresh();
-    if (state.error) throw new Error(`Não foi possível sincronizar. O comando não foi enviado. ${state.error}`);
-    const current = find(id);
-    if (!current) throw new Error("Aparelho não encontrado após a sincronização. Atualize e tente novamente.");
+    // Atualiza só o aparelho selecionado e renova as credenciais hOn antes do comando.
+    const current = await api(`/aparelhos/${encodeURIComponent(id)}/sincronizar`, {}, "POST");
+    replace(current);
+    state.loadedAt = Date.now();
+    state.error = null;
     if (!current.online) throw new Error(`${current.nome} está offline. O comando não foi enviado.`);
 
     state.commandPhase.set(id, "send");

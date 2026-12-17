@@ -39,12 +39,17 @@ class FakeService:
             {"shadow": {"parameters": {k: {"parNewVal": v} for k, v in state.items()}}, "lastConnEvent": {"category": "CONNECTED"}},
         )
         self.sent = []
+        self.synced = []
 
     def devices(self):
         return [self.ac]
 
     def device(self, mac):
         return self.ac if mac == self.ac.mac else None
+
+    def refresh_device(self, mac):
+        self.synced.append(mac)
+        return self.device(mac)
 
     def remember(self, ac, key, value):
         ac.preferences = {**ac.preferences, key: str(value)}
@@ -67,6 +72,16 @@ def test_lista_expoe_modos_e_capacidades():
     assert d["programa"] == "IOT_COOL" and d["ligado"] is True
     assert set(d["programas"]) == {"IOT_COOL", "IOT_HEAT"}  # limpeza não vira modo
     assert d["programas"]["IOT_COOL"]["tempSel"] == {"tipo": "range", "min": 16, "max": 30, "passo": 1}
+
+
+def test_sincronizar_atualiza_so_o_aparelho_selecionado():
+    service = FakeService(on=False)
+    c = client(service)
+    response = c.post("/api/aparelhos/m1/sincronizar")
+    assert response.status_code == 200 and response.json()["id"] == "m1"
+    assert service.synced == ["m1"]
+    assert service.sent == []
+    assert c.post("/api/aparelhos/ausente/sincronizar").status_code == 404
 
 
 def test_renomear_aparelho_persiste_preferencia():

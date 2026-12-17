@@ -88,6 +88,21 @@ class Service:
             self._overlay(ac, prefs)
         return ac
 
+    def refresh_device(self, mac: str) -> AirConditioner | None:
+        """Atualiza o contexto de um aparelho e renova as credenciais hOn se preciso."""
+        if self._cache is None:
+            self.devices()
+        assert self._cache is not None
+        _, devices = self._cache
+        ac = next((device for device in devices if device.mac == mac), None)
+        if ac is None:
+            return None
+        ac.context = self.client.context(ac.appliance)
+        prefs = self.config_store.load_preferences() if self.config_store else names.load_preferences(self.config_path)
+        self._overlay(ac, prefs)
+        self._cache = (time.time(), devices)
+        return ac
+
     def _overlay(self, ac: AirConditioner, prefs: dict[str, dict[str, str]]) -> None:
         ac.preferences = prefs.get(ac.mac, {})
         sent_at, params = self._pending.get(ac.mac, (0, {}))

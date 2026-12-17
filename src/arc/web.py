@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -238,7 +239,7 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
                     service.remember(ac, key, remember[key])
             except ValueError as e:
                 raise HTTPException(400, str(e)) from None
-            except (HonError, ServiceError) as e:
+            except (HonError, ServiceError, httpx.HTTPError) as e:
                 raise HTTPException(502, str(e)) from None
             return device_json(ac, service.aliases)
 
@@ -254,8 +255,20 @@ def build_router(get_service, lock: threading.Lock, schedules: ScheduleStore | N
             service: Service = service_for(request)
             try:
                 return [device_json(ac, service.aliases) for ac in service.devices()]
-            except (HonError, ServiceError) as e:
+            except (HonError, ServiceError, httpx.HTTPError) as e:
                 raise HTTPException(502, str(e)) from None
+
+    @router.post("/aparelhos/{device_id}/sincronizar")
+    def sincronizar_aparelho(request: Request, device_id: str) -> dict[str, Any]:
+        with lock:
+            service: Service = service_for(request)
+            try:
+                ac = service.refresh_device(device_id)
+            except (HonError, ServiceError, httpx.HTTPError) as e:
+                raise HTTPException(502, str(e)) from None
+            if ac is None:
+                raise HTTPException(404, "Aparelho não encontrado")
+            return device_json(ac, service.aliases)
 
     @router.put("/aparelhos/{device_id}/nome")
     def renomear_aparelho(request: Request, device_id: str, dados: NomeAparelho) -> dict[str, Any]:
