@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f2f6f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c171d" media="(prefers-color-scheme: dark)">
+  <meta name="darkreader-lock">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ar">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <link rel="stylesheet" href="/static/app.css?v=20261217-cadastro">
+  <title>Criar conta · Ar de Casa</title>
+</head>
+<body>
+  <main class="login">
+    <img src="/static/icon.svg" alt="" width="72" height="72">
+    <h1>Criar conta</h1>
+    <form id="form" novalidate>
+      <label>E-mail
+        <input name="usuario" type="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" required maxlength="254">
+      </label>
+      <label>Senha
+        <input name="senha" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+      </label>
+      <label>Repetir senha
+        <input name="confirmar_senha" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+      </label>
+      <p class="note">Use pelo menos 8 caracteres.</p>
+      <p id="erro" class="note warn" role="alert" hidden></p>
+      <button class="main-action" type="submit">Criar conta</button>
+      <a class="main-action secondary" href="/entrar">Voltar para entrar</a>
+    </form>
+  </main>
+  <script>
+    const form = document.getElementById("form");
+    const erro = document.getElementById("erro");
+    const senha = form.elements.confirmar_senha;
+    const conferirSenhas = () => senha.setCustomValidity(
+      senha.value && senha.value !== form.elements.senha.value ? "As senhas não coincidem." : ""
+    );
+    form.elements.senha.addEventListener("input", conferirSenhas);
+    senha.addEventListener("input", conferirSenhas);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      conferirSenhas();
+      if (!form.reportValidity()) return;
+      const botao = form.querySelector("button[type=submit]");
+      botao.disabled = true;
+      erro.hidden = true;
+      try {
+        const resposta = await fetch("/api/cadastrar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            usuario: form.elements.usuario.value,
+            senha: form.elements.senha.value,
+            confirmar_senha: senha.value,
+          }),
+        });
+        if (resposta.ok) return location.replace("/");
+        const dados = await resposta.json().catch(() => ({}));
+        erro.textContent = typeof dados.detail === "string"
+          ? dados.detail
+          : "Não foi possível criar a conta. Confira os dados e tente novamente.";
+      } catch {
+        erro.textContent = "Sem conexão com o servidor. Tente novamente.";
+      }
+      erro.hidden = false;
+      botao.disabled = false;
+    });
+  </script>
+</body>
+</html>

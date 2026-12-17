@@ -336,6 +336,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 }
 .login input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
 .login .main-action { margin-top: 8px; }
+.login a.main-action { display: block; padding: 16px; text-decoration: none; }
 
 .footer { text-align: center; margin-top: 28px; }
 .link { background: none; border: 0; color: var(--muted); font-size: 15px; padding: 10px 16px; cursor: pointer; }

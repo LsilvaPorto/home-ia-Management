@@ -27,7 +27,7 @@
       </label>
       <p id="erro" class="note warn" role="alert" hidden></p>
       <button class="main-action" type="submit">Entrar</button>
-      <button class="main-action secondary" id="cadastro" type="button" hidden>Criar conta</button>
+      <a class="main-action secondary" id="cadastro" href="/criar-conta" hidden>Criar conta</a>
       <a class="main-action secondary" id="google" href="/api/oauth/google/iniciar" hidden>Entrar com Google</a>
     </form>
   </main>
@@ -38,25 +38,6 @@
       document.getElementById("cadastro").hidden = !config.cadastroAberto;
       document.getElementById("google").hidden = !config.googleOAuth;
     }).catch(() => {});
-    document.getElementById("cadastro").addEventListener("click", async () => {
-      const button = document.getElementById("cadastro");
-      if (!form.reportValidity()) return;
-      button.disabled = true;
-      erro.hidden = true;
-      try {
-        const response = await fetch("/api/cadastrar", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ usuario: form.usuario.value, senha: form.senha.value }),
-        });
-        if (response.ok) return location.replace("/");
-        erro.textContent = (await response.json().catch(() => ({}))).detail || "Não foi possível criar a conta";
-      } catch {
-        erro.textContent = "Sem conexão com o servidor";
-      }
-      erro.hidden = false;
-      button.disabled = false;
-    });
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!form.reportValidity()) return;
@@ -70,7 +51,8 @@
           body: JSON.stringify({ usuario: form.usuario.value, senha: form.senha.value }),
         });
         if (res.ok) return location.replace("/");
-        erro.textContent = (await res.json().catch(() => ({}))).detail || "Não foi possível entrar";
+        const data = await res.json().catch(() => ({}));
+        erro.textContent = typeof data.detail === "string" ? data.detail : "Confira o e-mail e a senha e tente novamente.";
       } catch {
         erro.textContent = "Sem conexão com o servidor";
       }

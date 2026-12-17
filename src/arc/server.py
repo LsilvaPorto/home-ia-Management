@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from arc.auth import AuthError, AuthStore, RateLimiter
 from arc import credentials, names
@@ -321,6 +321,7 @@ class Login(BaseModel):
 class Cadastro(BaseModel):
     usuario: str = Field(min_length=3, max_length=254)
     senha: str = Field(min_length=8, max_length=128)
+    confirmar_senha: str = Field(min_length=8, max_length=128)
 
     @field_validator("usuario")
     @classmethod
@@ -331,6 +332,12 @@ class Cadastro(BaseModel):
         if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
             raise ValueError("Informe um e-mail válido.")
         return value
+
+    @model_validator(mode="after")
+    def senhas_iguais(self) -> Cadastro:
+        if self.senha != self.confirmar_senha:
+            raise ValueError("As senhas não coincidem.")
+        return self
 
 
 class HonConnection(BaseModel):
@@ -379,6 +386,11 @@ def cadastrar(dados: Cadastro, request: Request, response: Response) -> dict[str
 @app.get("/entrar")
 def entrar_pagina(arc_sessao: str | None = Cookie(None)):
     return FileResponse(_static_dir() / "entrar.html")
+
+
+@app.get("/criar-conta")
+def criar_conta_pagina():
+    return FileResponse(_static_dir() / "criar-conta.html")
 
 
 @app.get("/index.html")

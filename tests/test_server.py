@@ -56,7 +56,18 @@ def test_cadastro_recusa_dados_vazios_ou_email_invalido(ctx, monkeypatch):
     monkeypatch.setenv("ARC_CADASTRO_ABERTO", "1")
     assert c.post("/api/cadastrar", json={"usuario": "", "senha": ""}).status_code == 422
     assert c.post("/api/cadastrar", json={"usuario": "lucas", "senha": "senha-forte"}).status_code == 422
-    assert c.post("/api/cadastrar", json={"usuario": "amigo@example.com", "senha": "curta"}).status_code == 422
+    assert c.post("/api/cadastrar", json={"usuario": "amigo@example.com", "senha": "curta", "confirmar_senha": "curta"}).status_code == 422
+    assert c.post("/api/cadastrar", json={
+        "usuario": "amigo@example.com", "senha": "senha-forte", "confirmar_senha": "outra-senha"
+    }).status_code == 422
+
+
+def test_pagina_de_cadastro_tem_confirmacao_de_senha(ctx):
+    c, _, _ = ctx
+    response = c.get("/criar-conta")
+    assert response.status_code == 200
+    assert 'name="confirmar_senha"' in response.text
+    assert 'name="usuario"' in response.text
 
 
 def test_perfil_exige_login_e_retorna_usuario(ctx):
