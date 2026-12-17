@@ -52,6 +52,7 @@ serviço Render estarem disponíveis.
 
 Configure `ARC_API_ORIGIN` como a URL HTTPS pública do serviço Render e use o comando
 `node scripts/netlify-build.mjs`, que já consta em `netlify.toml`. A saída é `dist/`.
+O build inclui `/criar-conta` e oculta o iframe de marca do Netlify no app.
 Para a publicação pelo Git, as alterações locais precisam estar no branch conectado ao
 Netlify.
 

@@ -16,7 +16,7 @@ await mkdir(resolve(output, "static"), { recursive: true });
 for (const file of ["app.js", "app.css", "lavadora.js", "icon.svg", "icon-180.png"]) {
   await cp(resolve(source, file), resolve(output, "static", file));
 }
-for (const file of ["index.html", "entrar.html", "manifest.webmanifest"]) {
+for (const file of ["index.html", "entrar.html", "criar-conta.html", "manifest.webmanifest"]) {
   await cp(resolve(source, file), resolve(output, file));
 }
 const redirects = [
@@ -27,11 +27,12 @@ const redirects = [
   `/desligar ${apiOrigin}/desligar 200`,
   `/ajustar ${apiOrigin}/ajustar 200`,
   `/entrar /entrar.html 200`,
+  `/criar-conta /criar-conta.html 200`,
   `/ /index.html 200`,
 ];
 await writeFile(resolve(output, "_redirects"), `${redirects.join("\n")}\n`);
 
 // Confere que o pacote possui as telas usadas pelo app e pelo login.
-await Promise.all(["index.html", "entrar.html", "static/app.js", "static/app.css", "static/icon.svg"].map((file) =>
+await Promise.all(["index.html", "entrar.html", "criar-conta.html", "static/app.js", "static/app.css", "static/icon.svg"].map((file) =>
   readFile(resolve(output, file))
 ));

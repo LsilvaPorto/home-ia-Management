@@ -325,6 +325,9 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 
 /* --- login ---------------------------------------------------------------- */
 
+/* A Netlify injeta este iframe de marca, que ocupa espaço no rodapé do app. */
+#nl-badge-frame { display: none !important; }
+
 .login { max-width: 360px; padding-top: calc(env(safe-area-inset-top) + 12vh); text-align: center; }
 .login img { border-radius: 18px; }
 .login h1 { font-size: 26px; margin: 12px 0 28px; letter-spacing: -0.02em; }
