@@ -4,6 +4,7 @@ create table if not exists public.arc_schedule_dispatch_config (
   singleton boolean primary key default true check (singleton),
   recovery_enabled_after timestamp without time zone not null
 );
+alter table public.arc_schedule_dispatch_config enable row level security;
 
 insert into public.arc_schedule_dispatch_config (singleton, recovery_enabled_after)
 values (true, timezone('Europe/Lisbon', now()))
