@@ -129,7 +129,8 @@ class MultiUserScheduler:
                         # Não registra detalhes de rede nem credenciais em logs/histórico.
                         return {"*": "erro: não foi possível acessar a conta hOn"}
 
-                scheduler = Scheduler(schedule_store, run_event, clock=schedule_now)
+                # O Supabase Cron chama esta API uma vez por minuto.
+                scheduler = Scheduler(schedule_store, run_event, clock=schedule_now, tick_seconds=60)
                 self._schedulers[user] = scheduler
             try:
                 with _lock:

@@ -125,6 +125,34 @@ def test_scheduler_executa_registra_e_tenta_de_novo_se_offline(tmp_path):
     assert store.get(s.id).ativo
 
 
+def test_scheduler_repete_falha_de_rede_ate_o_ultimo_tick_disponivel(tmp_path):
+    store = ScheduleStore(tmp_path / "agenda.json")
+    schedule = store.save(Schedule(aparelhos=["m1"], inicio="02:00", programa=None))
+    calls = []
+
+    def run(_schedule, kind):
+        calls.append(kind)
+        return {"m1": "erro: falha temporária da hOn"}
+
+    clock = Clock(at(TUE, "02:00"))
+    scheduler = Scheduler(store, run, clock, tick_seconds=60)
+    scheduler.tick()
+    assert calls == ["desligar"] and store.history() == []
+
+    clock.now = at(TUE, "02:08")
+    scheduler.tick()
+    assert calls == ["desligar", "desligar"] and store.history() == []
+
+    # O tick das 02:09 é o último que o Cron hospedado consegue disparar
+    # dentro da janela de dez minutos.
+    clock.now = at(TUE, "02:09")
+    scheduler.tick()
+    history = store.history()
+    assert calls == ["desligar", "desligar", "desligar"]
+    assert history[0]["resultado"] == {"m1": "erro: falha temporária da hOn"}
+    assert schedule.ativo
+
+
 def test_scheduler_marca_perdido_e_desativa_uma_vez(tmp_path):
     store = ScheduleStore(tmp_path / "agenda.json")
     s = store.save(noite(frequencia="uma_vez", data="2026-10-27", fim=None))

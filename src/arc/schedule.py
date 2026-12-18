@@ -249,10 +249,11 @@ class Scheduler:
     """
 
     def __init__(self, store: ScheduleStore, run_event: Callable[[Schedule, str], dict[str, str]],
-                 clock: Callable[[], datetime] = schedule_now) -> None:
+                 clock: Callable[[], datetime] = schedule_now, tick_seconds: int = TICK_SECONDS) -> None:
         self.store = store
         self.run_event = run_event
         self.clock = clock
+        self.tick_seconds = tick_seconds
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_tick = clock()
@@ -280,10 +281,11 @@ class Scheduler:
             for kind, when, key in due_events(s, now, done):
                 results = self.run_event(s, kind)
                 failed = {mac: r for mac, r in results.items() if r != "ok"}
-                offline_only = failed and all("offline" in r for r in failed.values())
-                if offline_only and now < when + GRACE - timedelta(seconds=TICK_SECONDS):
-                    # Tenta de novo no próximo tick enquanto estiver dentro da janela.
-                    log.info("agendamento %s: aparelho offline, tentando de novo", s.id)
+                retry_before = when + GRACE - timedelta(seconds=self.tick_seconds)
+                if failed and now < retry_before:
+                    # Uma falha hOn/rede também pode ser transitória. Repete até
+                    # perto do fim da janela, quando ainda haverá outro tick.
+                    log.warning("agendamento %s: %d aparelho(s) falharam; haverá nova tentativa", s.id, len(failed))
                     continue
                 self.store.record(key, _entry(s, kind, when, results))
             if finished(s, now) and s.ativo:
