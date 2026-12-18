@@ -32,12 +32,15 @@ Supabase.
 
 ## Agendamentos hospedados
 
-O Supabase Cron verifica os horários uma vez por minuto. A função SQL consulta apenas
-eventos dentro da janela de execução e usa `pg_net` para chamar
+O Supabase Cron verifica os horários uma vez por minuto. A função SQL consulta os
+eventos pendentes e usa `pg_net` para chamar
 `/api/internal/agendamentos/tick` no Render. O backend executa os comandos pela conta hOn
 do usuário, aplica a janela de tolerância de dez minutos e registra o resultado. Falhas
 do hOn ou de rede são tentadas novamente a cada minuto até o último tick disponível na
-janela. O horário do serviço deve usar `ARC_SCHEDULE_TIMEZONE=Europe/Lisbon`.
+janela. Desligamentos não processados podem ser recuperados por até 24 horas. A migration
+`0004_recover_missed_shutdowns.sql` grava o início dessa recuperação, então ela não dispara
+desligamentos anteriores à sua aplicação. O horário do serviço deve usar
+`ARC_SCHEDULE_TIMEZONE=Europe/Lisbon`.
 
 Configure `ARC_SCHEDULER_SECRET` como um segredo aleatório no Render e guarde o mesmo
 valor no Supabase Vault com o nome `arc_scheduler_secret`. Guarde a URL HTTPS do endpoint
