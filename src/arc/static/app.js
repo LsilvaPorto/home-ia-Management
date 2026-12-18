@@ -40,6 +40,8 @@ const TEMP_DEBOUNCE_MS = 700;
 const state = {
   devices: [],
   devicesLoaded: false,
+  cacheUser: null,
+  cacheStale: false,
   drafts: {}, // id -> {programa, parametros}: edições com o aparelho desligado
   busy: new Set(),
   commandPhase: new Map(),
@@ -60,6 +62,31 @@ const state = {
 };
 
 const app = document.getElementById("app");
+
+const deviceCacheKey = (user) => `arc.devices.v1.${user}`;
+function saveDeviceCache() {
+  if (!state.cacheUser || !state.devices.length) return;
+  try {
+    localStorage.setItem(deviceCacheKey(state.cacheUser), JSON.stringify({ savedAt: Date.now(), devices: state.devices }));
+  } catch {}
+}
+
+async function restoreDeviceCache() {
+  try {
+    const profile = await api("/perfil");
+    state.cacheUser = profile.usuario;
+    if (state.loadedAt) {
+      saveDeviceCache();
+      return;
+    }
+    const snapshot = JSON.parse(localStorage.getItem(deviceCacheKey(state.cacheUser)) || "null");
+    if (!snapshot || Date.now() - snapshot.savedAt > 24 * 60 * 60 * 1000 || !Array.isArray(snapshot.devices)) return;
+    state.devices = snapshot.devices;
+    state.devicesLoaded = true;
+    state.cacheStale = true;
+    renderWhenIdle();
+  } catch {}
+}
 
 // --- API --------------------------------------------------------------------
 
@@ -137,6 +164,8 @@ async function refreshNow() {
     state.devices = devices.map((d) => (state.commandPhase.get(d.id) === "send" ? find(d.id) || d : d));
     state.loadedAt = Date.now();
     state.error = null;
+    state.cacheStale = false;
+    saveDeviceCache();
   } catch (e) {
     state.error = e.message;
   }
@@ -181,6 +210,7 @@ const find = (id) => state.devices.find((d) => d.id === id);
 
 function replace(device) {
   state.devices = state.devices.map((d) => (d.id === device.id ? device : d));
+  saveDeviceCache();
 }
 
 // Visão efetiva: estado da nuvem + rascunho (quando desligado).
@@ -317,6 +347,7 @@ function renderList() {
       </div>
     </header>
     ${state.error ? `<p class="note warn">${esc(state.error)}</p>` : ""}
+    ${state.cacheStale ? `<p class="note">Mostrando o último estado salvo enquanto atualizamos os aparelhos…</p>` : ""}
     <div class="dashboard-grid">
     <div class="device-panel">
     <div class="panel-heading"><h2 class="panel-title">Ambientes</h2>${refreshButton("refresh-action")}</div>
@@ -680,6 +711,7 @@ window.addEventListener("pageshow", refreshAfterResume);
 window.addEventListener("focus", refreshAfterResume);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshAfterResume(); });
 
+restoreDeviceCache();
 refresh();
 
 // --- agendamentos ------------------------------------------------------------------
