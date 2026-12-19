@@ -1,71 +1,90 @@
 # Publicar o Ar de Casa
 
-## Arquitetura
+## Arquitetura hospedada
 
 - Netlify publica o frontend estático em `src/arc/static/`.
-- Render executa a API FastAPI. O blueprint está em `render.yaml`.
-- Um projeto Supabase dedicado fornece Auth e Postgres. Não use o projeto do Lets Training.
-- O Netlify encaminha `/api/*` e as rotas dos Atalhos para o backend. A configuração
-  é gerada por `scripts/netlify-build.mjs` usando `ARC_API_ORIGIN`.
+- Supabase fornece Auth, Postgres, Edge Function `arc-api` e Cron.
+- O serviço Render `ar-de-casa-api` permanece disponível durante a migração e pode ser
+  desligado somente depois da verificação do novo backend.
+- O app usa cookies HttpOnly no mesmo domínio Netlify. A Edge Function valida a sessão
+  com Supabase Auth e usa `service_role` apenas no servidor para as tabelas `arc_*`.
 
-## Supabase
+## Projeto Supabase
 
-1. Crie um projeto Supabase separado para o Ar de Casa, de preferência na mesma conta.
-2. No SQL Editor desse projeto, aplique `supabase/migrations/0001_homeiamanagement.sql`.
-3. Configure Google como provedor em Authentication e inclua a URL pública do app na lista
-   de redirecionamentos permitidos, terminando em `/api/oauth/google/callback`.
-4. Copie a project URL, anon key e service role key para as variáveis secretas do backend.
-   A service role key nunca deve ir para o Netlify, para o navegador ou para o Git.
+O projeto de produção é `AI Home Management`, referência
+`qzngzhfcffgvgjwrdlad`. Não use o projeto do Lets Training.
 
-## API no Render
+Aplique `supabase/migrations/0005_supabase_edge_backend.sql` no SQL Editor. Essa migration
+concede leitura da configuração do cron ao backend e cria um lease por usuário para evitar
+que dois ticks concorrentes executem o mesmo conjunto de eventos.
 
-Crie o serviço a partir do blueprint `render.yaml` e configure as variáveis marcadas como
-secretas. `ARC_PUBLIC_URL` é a URL HTTPS do Netlify. `ARC_CREDENCIAL_CHAVE` deve ser uma
-chave Fernet persistente, diferente da senha do Supabase. O cadastro começa fechado.
-Depois de testar login, OAuth e conexão hOn, pode-se abrir o cadastro com
-`ARC_CADASTRO_ABERTO=1`.
+Publique `supabase/functions/arc-api` usando o Supabase CLI:
 
-O plano gratuito do Render adormece após 15 minutos sem tráfego e o primeiro acesso pode
-demorar aproximadamente um minuto. O filesystem local do serviço não é persistente. O
-modo hospedado grava contas, credenciais hOn cifradas, preferências e agendamentos no
-Supabase.
+```sh
+supabase login
+supabase link --project-ref qzngzhfcffgvgjwrdlad
+supabase functions deploy arc-api --no-verify-jwt
+```
 
-## Agendamentos hospedados
+A verificação JWT da plataforma fica desativada porque a sessão do app chega por cookie
+HttpOnly. A própria função valida os cookies com Supabase Auth. O endpoint interno do cron
+valida `x-arc-scheduler-secret`.
 
-O Supabase Cron verifica os horários uma vez por minuto. A função SQL consulta os
-eventos pendentes e usa `pg_net` para chamar
-`/api/internal/agendamentos/tick` no Render. O backend executa os comandos pela conta hOn
-do usuário, aplica a janela de tolerância de dez minutos e registra o resultado. Falhas
-do hOn ou de rede são tentadas novamente a cada minuto até o último tick disponível na
-janela. Desligamentos não processados podem ser recuperados por até 24 horas. A migration
-`0004_recover_missed_shutdowns.sql` grava o início dessa recuperação, então ela não dispara
-desligamentos anteriores à sua aplicação. O horário do serviço deve usar
-`ARC_SCHEDULE_TIMEZONE=Europe/Lisbon`.
+Configure os secrets da função no Supabase, sem os colocar no Git:
 
-Configure `ARC_SCHEDULER_SECRET` como um segredo aleatório no Render e guarde o mesmo
-valor no Supabase Vault com o nome `arc_scheduler_secret`. Guarde a URL HTTPS do endpoint
-Render no Vault como `arc_scheduler_url`. Nunca inclua esses valores no Git. A migration
-`0003_hosted_schedule_cron.sql` cria os jobs e a função dispatcher.
+- `ARC_CREDENCIAL_CHAVE` deve ser exatamente a chave Fernet persistente que já cifra as
+  credenciais hOn armazenadas em `arc_hon_connections`.
+- `ARC_SCHEDULER_SECRET` deve ser o mesmo segredo do Supabase Vault em
+  `arc_scheduler_secret` e do serviço atual.
+- `ARC_PUBLIC_URL` deve ser `https://home-ia-management.netlify.app`.
+- `ARC_SCHEDULE_TIMEZONE` deve ser `Europe/Lisbon`.
+- `ARC_CADASTRO_ABERTO` deve permanecer `1` enquanto o cadastro público estiver liberado.
+- `SUPABASE_GOOGLE_ENABLED` só deve ser `1` se o provedor Google estiver configurado no Auth.
 
-Como o Render gratuito pode dormir, o primeiro disparo pode atrasar cerca de um minuto.
-O Cron só chama o serviço quando há evento próximo, então não consome as horas gratuitas
-mantendo o serviço ativo continuamente. A execução depende de o projeto Supabase e o
-serviço Render estarem disponíveis.
+`SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY` são secrets de runtime
+padrão do Supabase. A chave administrativa nunca deve ir para Netlify, para o navegador ou
+para o Git.
+
+## Cron hospedado
+
+O cron continua no Supabase e roda a cada minuto. Depois de confirmar que a função está
+publicada e que `/api/saude` responde, atualize no Vault `arc_scheduler_url` para:
+
+```text
+https://qzngzhfcffgvgjwrdlad.supabase.co/functions/v1/arc-api/api/internal/agendamentos/tick
+```
+
+Mantenha `arc_scheduler_secret` igual a `ARC_SCHEDULER_SECRET`. O dispatcher SQL consulta
+as contas com eventos pendentes e chama a função. Desligamentos perdidos podem ser
+recuperados por até 24 horas desde `recovery_enabled_after`; comandos de ligar mantêm a
+janela de dez minutos. A função usa trava por conta para evitar execução concorrente.
 
 ## Netlify
 
-Configure `ARC_API_ORIGIN` como a URL HTTPS pública do serviço Render e use o comando
-`node scripts/netlify-build.mjs`, que já consta em `netlify.toml`. A saída é `dist/`.
-O build inclui `/criar-conta` e oculta o iframe de marca do Netlify no app.
-O temporizador grava um desligamento único na mesma fila de schedules do Supabase Cron,
-e aparece numa tela própria, separado das rotinas.
-Para a publicação pelo Git, as alterações locais precisam estar no branch conectado ao
-Netlify.
+Configure `ARC_SUPABASE_URL=https://qzngzhfcffgvgjwrdlad.supabase.co` nas variáveis de
+ambiente do site e publique o branch conectado. `scripts/netlify-build.mjs` gera o proxy
+`/api/*` para a Edge Function e produz o diretório `dist/`.
 
-## Escopo e limitações
+O temporizador grava um desligamento único na tabela `arc_schedules` e é processado pelo
+mesmo cron, em tela separada das rotinas. O app não envia comandos ao aparelho durante
+validação ou deploy.
 
-O login local existente continua funcionando quando as variáveis Supabase não estão
-definidas. Quando estão presentes, o webapp usa Supabase Auth e Postgres. Os Atalhos/Siri
-e a integração Bluetooth da lavadora continuam dependentes da configuração local no Mac.
-O OAuth da conta hOn é separado do login Google do app e sua etapa de retorno continua
-manual, conforme o fluxo existente.
+## Corte de tráfego e retirada do Render
+
+1. Publicar a função, configurar os secrets e confirmar `/api/saude`.
+2. Atualizar `arc_scheduler_url` no Vault para a função Supabase.
+3. Configurar `ARC_SUPABASE_URL` no Netlify e publicar o frontend.
+4. Confirmar cadastro/login, conexão hOn, leitura dos aparelhos, preferências e schedules.
+   Não testar controle físico sem autorização explícita na conversa.
+5. Só então suspender o serviço Render. Não apague o serviço nem altere os dados do Supabase
+   antes de confirmar a migração.
+
+O plano gratuito do Supabase tem cotas e pode impor limites da plataforma. A Edge Function
+reduz a dependência do Render e elimina o atraso de spin-down do serviço Python. A execução
+ainda depende da disponibilidade e dos limites do projeto Supabase.
+
+## Escopo local
+
+Os Atalhos/Siri e a integração Bluetooth da lavadora continuam vinculados à configuração
+local no Mac. O frontend hospedado usa a API Supabase. O OAuth da conta hOn é separado do
+login do app e continua no fluxo manual existente.

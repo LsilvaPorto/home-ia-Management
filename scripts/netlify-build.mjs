@@ -4,10 +4,14 @@ import { resolve } from "node:path";
 const root = process.cwd();
 const source = resolve(root, "src/arc/static");
 const output = resolve(root, "dist");
+const supabaseUrl = (process.env.ARC_SUPABASE_URL || "").replace(/\/$/, "");
 const apiOrigin = (process.env.ARC_API_ORIGIN || "").replace(/\/$/, "");
 
-if (!apiOrigin || !/^https:\/\//.test(apiOrigin)) {
-  throw new Error("Defina ARC_API_ORIGIN como a URL HTTPS pública do backend.");
+if (supabaseUrl && !/^https:\/\//.test(supabaseUrl)) {
+  throw new Error("ARC_SUPABASE_URL precisa ser a URL HTTPS do projeto Supabase.");
+}
+if (!supabaseUrl && (!apiOrigin || !/^https:\/\//.test(apiOrigin))) {
+  throw new Error("Defina ARC_SUPABASE_URL para a Edge Function ou ARC_API_ORIGIN durante a transição.");
 }
 
 await rm(output, { recursive: true, force: true });
@@ -19,13 +23,18 @@ for (const file of ["app.js", "app.css", "lavadora.js", "icon.svg", "icon-180.pn
 for (const file of ["index.html", "entrar.html", "criar-conta.html", "manifest.webmanifest"]) {
   await cp(resolve(source, file), resolve(output, file));
 }
+const apiRedirect = supabaseUrl
+  ? `/api/* ${supabaseUrl}/functions/v1/arc-api/api/:splat 200`
+  : `/api/* ${apiOrigin}/api/:splat 200`;
 const redirects = [
-  `/api/* ${apiOrigin}/api/:splat 200`,
-  `/saude ${apiOrigin}/saude 200`,
-  `/status ${apiOrigin}/status 200`,
-  `/ligar ${apiOrigin}/ligar 200`,
-  `/desligar ${apiOrigin}/desligar 200`,
-  `/ajustar ${apiOrigin}/ajustar 200`,
+  apiRedirect,
+  ...(!supabaseUrl ? [
+    `/saude ${apiOrigin}/saude 200`,
+    `/status ${apiOrigin}/status 200`,
+    `/ligar ${apiOrigin}/ligar 200`,
+    `/desligar ${apiOrigin}/desligar 200`,
+    `/ajustar ${apiOrigin}/ajustar 200`,
+  ] : []),
   `/entrar /entrar.html 200`,
   `/criar-conta /criar-conta.html 200`,
   `/ /index.html 200`,

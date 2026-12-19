@@ -1,0 +1,4 @@
+project_id = "qzngzhfcffgvgjwrdlad"
+
+[functions.arc-api]
+verify_jwt = false
